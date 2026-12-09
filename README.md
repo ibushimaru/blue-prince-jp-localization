@@ -4,8 +4,8 @@ Windows版（Steam）向けの非公式日本語化MODです。Blue Prince 本�
 
 ## インストール
 
-1. [Releases](https://github.com/ibushimaru/blue-prince-jp-release/releases) の **BluePrince-JP-`バージョン`-Windows.zip** をダウンロードして、すべて展開します。「Source code」ではなく、配布用のZIPを選んでください。
-2. ゲームを終了し、展開したフォルダの `Install.cmd` をダブルクリックします。Steamで「管理 → ローカルファイルを閲覧」を選ぶと、指定するゲームフォルダが分かります。
+1. [Releases](https://github.com/ibushimaru/blue-prince-jp-release/releases) の **BluePrince-JP-`バージョン`-Windows.zip** をダウンロードして、ゲームフォルダとは別の場所にすべて展開します。「Source code」ではなく、配布用のZIPを選んでください。
+2. ゲームを終了し、展開したフォルダの `Install.cmd` をダブルクリックします。Steamのゲームフォルダが見つかれば、そのままインストールします。見つからない場合や複数ある場合のみフォルダを選びます。Steamの「管理 → ローカルファイルを閲覧」で場所を確認できます。
 3. Steamからゲームを起動します。日本語と英語はゲーム内の **設定 → 言語切替** から切り替えられます。
 
 BepInEx がないときは、インストーラーが [BepInEx公式配布元](https://builds.bepinex.dev/projects/bepinex_be) から Windows x64 向けの検証対象版を取得します。初回起動は準備に時間がかかることがあります。フォントの別途インストールは不要です。
