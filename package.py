@@ -4,6 +4,8 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -17,6 +19,47 @@ FIXED = {
     "textures/bp-mila-hatches.png", "textures/bp-periodic-hatches.png",
 }
 DOCS = ["README.md", "Install.cmd", "Install.ps1"]
+
+# Downloaded only when building the release, never by Install.cmd/Install.ps1.
+VENDOR = {
+    "BepInEx.zip": (
+        "https://builds.bepinex.dev/projects/bepinex_be/755/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.755%2B3fab71a.zip",
+        "3616d6a67f5f595973ec4aa7bd7edaf7f799d5bb9926f7146a6dcc7b4abf478f",
+    ),
+    "BepInEx-source.zip": (
+        "https://codeload.github.com/BepInEx/BepInEx/zip/3fab71a1914132a1ce3a545caf3192da603f2258",
+        "12781a0a4564e99f8b31f290c28199ce30f81aa2a236991a4a7df4111ac0d45c",
+    ),
+    "LICENSE": (
+        "https://raw.githubusercontent.com/BepInEx/BepInEx/3fab71a1914132a1ce3a545caf3192da603f2258/LICENSE",
+        "f2ceca48af033d8adf337a8f9453e633cfad10a1f8c9fec2e5ae55a2d8ffe952",
+    ),
+    "UnityDoorstop-source.zip": (
+        "https://codeload.github.com/NeighTools/UnityDoorstop/zip/33dab9a6733862eb81869ff08431d9478b28784b",
+        "a71789ffcb359f6a37c6d2c7bbdd0527231e9db00bf46637693cff88ba7ffb80",
+    ),
+    "dotnet-LICENSE.TXT": (
+        "https://raw.githubusercontent.com/dotnet/runtime/v6.0.7/LICENSE.TXT",
+        "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310",
+    ),
+    "dotnet-THIRD-PARTY-NOTICES.TXT": (
+        "https://raw.githubusercontent.com/dotnet/runtime/v6.0.7/THIRD-PARTY-NOTICES.TXT",
+        "55ff71c32f96483c2f4e061eb78ee9bf3d8d562d00143c67b361bb4ce989fe44",
+    ),
+}
+VENDOR_NOTES = """BepInEx 6.0.0-be.755 / Unity IL2CPP / Windows x64
+
+BepInEx.zip is the unmodified upstream build. Only this archive is used by the installer.
+BepInEx is licensed under the GNU Lesser General Public License (see LICENSE);
+the matching BepInEx source at commit 3fab71a1914132a1ce3a545caf3192da603f2258
+is included in BepInEx-source.zip.
+
+The upstream archive includes UnityDoorstop 4.5.0, licensed under the GNU
+Lesser General Public License (see UnityDoorstop-source.zip), and the .NET
+6.0.7 runtime (see dotnet-LICENSE.TXT and dotnet-THIRD-PARTY-NOTICES.TXT).
+The runtime build used by BepInEx is at https://github.com/BepInEx/dotnet-runtime/releases/tag/6.0.7
+These are third-party components, separate from the game's files and mod data.
+"""
 SHA = re.compile("[0-9a-f]{64}")
 ATLAS = re.compile("fonts/baked-release/[0-9a-f]{20}/font(?:\\.tbl|(?:\\.0[1-7])?\\.atlas\\.gz)")
 TEX = re.compile(r"textures/(?![_.])[^/\\:]+\.png", re.I)
@@ -51,7 +94,34 @@ def validate(z, owner_test=False):
     return files
 
 
-def package(staging, output, owner_test=False):
+def checked_vendor(root, name):
+    p = root / name
+    with p.open("rb") as f:
+        if hashlib.file_digest(f, "sha256").hexdigest() != VENDOR[name][1]:
+            raise ValueError(f"upstream dependency checksum mismatch: {name}")
+    return p
+
+
+def fetch_vendor(root):
+    root.mkdir(parents=True, exist_ok=True)
+    for name, (url, _) in VENDOR.items():
+        p = root / name
+        if p.exists():
+            checked_vendor(root, name)
+            continue
+        temp = root / f"{name}.partial"
+        try:
+            with urllib.request.urlopen(url, timeout=90) as source, temp.open("xb") as target:
+                shutil.copyfileobj(source, target)
+            with temp.open("rb") as f:
+                if hashlib.file_digest(f, "sha256").hexdigest() != VENDOR[name][1]:
+                    raise ValueError(f"upstream dependency checksum mismatch: {name}")
+            temp.rename(p)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def package(staging, output, vendor, owner_test=False):
     if output.exists():
         raise ValueError("output already exists")
     if owner_test and not output.name.endswith("-Owner-Test-Windows.zip"):
@@ -62,15 +132,19 @@ def package(staging, output, owner_test=False):
     try:
         with zipfile.ZipFile(staging) as z:
             files = validate(z, owner_test)
+            bundle = {name: checked_vendor(vendor, name) for name in VENDOR}
             with zipfile.ZipFile(out, "x", compresslevel=3, compression=zipfile.ZIP_DEFLATED) as packed:
                 for name in sorted(files):
                     packed.writestr(BASE + name, z.read(BASE + name))
                 for doc in DOCS:
                     packed.write(Path(__file__).parent / doc, doc)
+                for name, path in bundle.items():
+                    packed.write(path, "vendor/" + name, compress_type=zipfile.ZIP_STORED)
+                packed.writestr("vendor/NOTICE.txt", VENDOR_NOTES)
                 if owner_test:
                     packed.writestr("OWNER-TEST-ONLY.txt", "Private, pre-release owner test. Do not publish or forward.\n")
         with zipfile.ZipFile(out) as z:
-            expected = set(DOCS) | {BASE + name for name in files}
+            expected = set(DOCS) | {BASE + name for name in files} | {"vendor/" + name for name in VENDOR} | {"vendor/NOTICE.txt"}
             if owner_test:
                 expected.add("OWNER-TEST-ONLY.txt")
             if set(z.namelist()) != expected or z.testzip():
@@ -80,7 +154,7 @@ def package(staging, output, owner_test=False):
         out.unlink(missing_ok=True)
 
 
-def self_test(root):
+def self_test(root, vendor):
     staging = root / "test-staging.zip"
     output = root / "test-install.zip"
     files = {name: b"CI fixture only" for name in FIXED}
@@ -91,15 +165,16 @@ def self_test(root):
             for k, v in data.items():
                 z.writestr(BASE + k, v)
     fixture(staging, files)
-    package(staging, output)
+    package(staging, output, vendor)
     owner_fixture = root / "owner-staging.zip"
     owner_output = root / "Fixture-Owner-Test-Windows.zip"
     fixture(owner_fixture, files, owner_test_only=True)
-    package(owner_fixture, owner_output, owner_test=True)
+    package(owner_fixture, owner_output, vendor, owner_test=True)
     with zipfile.ZipFile(owner_output) as z:
         assert "OWNER-TEST-ONLY.txt" in z.namelist()
+        assert hashlib.sha256(z.read("vendor/BepInEx.zip")).hexdigest() == VENDOR["BepInEx.zip"][1]
     try:
-        package(staging, root / "Unexpected-Owner-Test-Windows.zip", owner_test=True)
+        package(staging, root / "Unexpected-Owner-Test-Windows.zip", vendor, owner_test=True)
     except ValueError:
         pass
     else:
@@ -115,7 +190,7 @@ def self_test(root):
     ]:
         fixture(invalid, data, **extra)
         try:
-            package(invalid, root / "unexpected.zip")
+            package(invalid, root / "unexpected.zip", vendor)
         except ValueError:
             continue
         raise RuntimeError(f"an invalid staging package passed ({suffix})")
@@ -128,11 +203,17 @@ if __name__ == "__main__":
     p.add_argument("--output", type=Path)
     p.add_argument("--self-test", type=Path)
     p.add_argument("--owner-test", action="store_true")
+    p.add_argument("--fetch-vendor", type=Path, help="build-time download of pinned dependencies")
+    p.add_argument("--vendor", type=Path, help="directory containing verified upstream dependencies")
     a = p.parse_args()
-    if a.self_test:
+    if a.fetch_vendor:
+        fetch_vendor(a.fetch_vendor)
+    elif not a.vendor:
+        p.error("specify --vendor with input/output or --self-test")
+    elif a.self_test:
         a.self_test.mkdir(parents=True, exist_ok=True)
-        self_test(a.self_test)
+        self_test(a.self_test, a.vendor)
     elif a.input and a.output:
-        package(a.input, a.output, a.owner_test)
+        package(a.input, a.output, a.vendor, a.owner_test)
     else:
         p.error("specify input/output or a directory for --self-test")

@@ -8,9 +8,9 @@ Windows版（Steam）向けの非公式日本語化MODです。Blue Prince 本�
 2. ゲームを終了し、展開したフォルダの `Install.cmd` をダブルクリックします。Steamのゲームフォルダが見つかれば、そのままインストールします。見つからない場合や複数ある場合のみフォルダを選びます。Steamの「管理 → ローカルファイルを閲覧」で場所を確認できます。
 3. Steamからゲームを起動します。日本語と英語はゲーム内の **設定 → 言語切替** から切り替えられます。
 
-BepInEx がないときは、インストーラーが [BepInEx公式配布元](https://builds.bepinex.dev/projects/bepinex_be) から Windows x64 向けの検証対象版を取得します。初回起動は準備に時間がかかることがあります。フォントの別途インストールは不要です。
+BepInEx 6.0.0-be.755（Unity IL2CPP・Windows x64）の[公式配布版](https://builds.bepinex.dev/projects/bepinex_be/755/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.755%2B3fab71a.zip)を `vendor/BepInEx.zip` に同梱しています。未導入なら同梱版を使い、既に導入済みならそのまま使います。インストーラーはインターネットに接続しません。初回起動時はBepInExの準備に時間がかかることがあります。フォントの別途インストールは不要です。
 
-手動で入れる場合は、[BepInEx 6.0.0-be.755（Unity IL2CPP・Windows x64）](https://builds.bepinex.dev/projects/bepinex_be/755/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.755%2B3fab71a.zip) をゲームフォルダに展開し、このMODの `BepInEx` フォルダを同じ場所にコピーします。旧版と前後のファイルを混ぜないよう、更新時はゲームを終了し、旧 `BluePrinceI18n` フォルダをゲームフォルダの外へ移してからコピーしてください。
+手動で入れる場合は、`vendor/BepInEx.zip` をゲームフォルダに展開し、このMODの `BepInEx` フォルダを同じ場所にコピーします。更新時はゲームを終了し、旧 `BluePrinceI18n` フォルダをゲームフォルダの外へ移してからコピーしてください。BepInExのライセンスと対応ソースは `vendor/` にあります。
 
 ## アンインストール
 

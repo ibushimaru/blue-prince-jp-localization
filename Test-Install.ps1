@@ -57,34 +57,43 @@ try {
 "@
     $package = Join-Path $root 'fixture'
     Expand-Archive -LiteralPath $FixtureZip -DestinationPath $package
-    $archive = Join-Path $root 'loader.zip'
-    Invoke-WebRequest -UseBasicParsing -Uri 'https://builds.bepinex.dev/projects/bepinex_be/755/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.755%2B3fab71a.zip' -OutFile $archive
-
+    $archive = Join-Path $package 'vendor/BepInEx.zip'
+    if (!(Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'Fixture did not include the official loader.' }
     $ps = Join-Path $package 'Install.ps1'
     $expected = Join-Path $game 'BepInEx/plugins/BluePrinceI18n'
     $otherExpected = Join-Path $other 'BepInEx'
-    $bad = Join-Path $root 'bad.zip'
-    Set-Content -LiteralPath $bad 'corrupted'
 
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -NonInteractive -LoaderZip $archive
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -NonInteractive
     if ($LASTEXITCODE -eq 0 -or (Test-Path $expected) -or (Test-Path $otherExpected)) {
         throw 'Installer chose a folder despite multiple valid Steam copies.'
     }
     Remove-Item -LiteralPath (Join-Path $other 'GameAssembly.dll')
     $asm = Join-Path $game 'GameAssembly.dll'
     Remove-Item -LiteralPath $asm
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -NonInteractive -LoaderZip $archive
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -NonInteractive
     if ($LASTEXITCODE -eq 0 -or (Test-Path $expected) -or (Test-Path (Join-Path $wrong 'BepInEx'))) {
         throw 'An incomplete or wrong-app-id folder was accepted.'
     }
     New-Item -ItemType File -Path $asm | Out-Null
 
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -NonInteractive -LoaderZip $bad
-    if ($LASTEXITCODE -eq 0 -or (Test-Path $expected) -or (Test-Path (Join-Path $game 'winhttp.dll'))) {
-        throw 'Corrupted loader was not rejected before writing.'
+    $held = Join-Path $root 'verified-loader.zip'
+    Move-Item -LiteralPath $archive -Destination $held
+    try {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -NonInteractive
+        if ($LASTEXITCODE -eq 0 -or (Test-Path $expected) -or (Test-Path (Join-Path $game 'winhttp.dll'))) {
+            throw 'Missing bundled loader was not rejected before writing.'
+        }
+        Set-Content -LiteralPath $archive 'corrupted archive'
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -NonInteractive
+        if ($LASTEXITCODE -eq 0 -or (Test-Path $expected) -or (Test-Path (Join-Path $game 'winhttp.dll'))) {
+            throw 'Corrupted bundled loader was not rejected before writing.'
+        }
+    } finally {
+        if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
+        Move-Item -LiteralPath $held -Destination $archive
     }
     # No -GamePath: this exercises the same detection as double-clicking Install.cmd.
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -NonInteractive -LoaderZip $archive
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -NonInteractive
     if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $game 'winhttp.dll')) -or
         !(Test-Path (Join-Path $expected 'BluePrinceI18n.dll'))) { throw 'Fresh install via Steam library detection failed.' }
     New-Item -ItemType File -Path (Join-Path $expected 'old-lqa-state.txt') | Out-Null
@@ -93,7 +102,7 @@ try {
         !(Get-ChildItem -Path (Join-Path $game 'BluePrinceJP-backups') -Filter 'old-lqa-state.txt' -File -Recurse)) {
         throw 'Update did not isolate the old version.'
     }
-    Write-Host 'Installer smoke passed: Steam secondary-library detection, rejection of ambiguous/incomplete copies and bad loader, clean install, and update backup.'
+    Write-Host 'Installer smoke passed: Steam secondary-library detection, rejection of ambiguous/incomplete copies and missing/corrupted loader, offline clean install, and update backup.'
 } finally {
     if ($oldPath) {
         Set-ItemProperty -LiteralPath $reg -Name SteamPath -Value $oldPath.Value

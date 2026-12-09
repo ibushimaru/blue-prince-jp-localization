@@ -26,7 +26,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - run: python package.py --self-test output
+      - run: python package.py --fetch-vendor vendor-source
+      - run: python package.py --vendor vendor-source --self-test output
       - run: .\Test-Install.ps1 -FixtureZip (Resolve-Path output/test-install.zip)
   draft:
     needs: smoke
@@ -61,7 +62,8 @@ jobs:
           gh release download "$RELEASE_TAG" --pattern payload.staged.zip
           echo "$INPUT_SHA  payload.staged.zip" | sha256sum --check --strict
           out="BluePrince-JP-${RELEASE_TAG}-${suffix}.zip"
-          python3 package.py --input payload.staged.zip --output "$out" "${flags[@]}"
+          python3 package.py --fetch-vendor vendor-source
+          python3 package.py --vendor vendor-source --input payload.staged.zip --output "$out" "${flags[@]}"
           sha256sum "$out" > "$out.sha256"
           [[ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" == true ]]
           if [[ "$OWNER_TEST" == "true" ]]; then

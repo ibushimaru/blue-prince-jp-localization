@@ -1,10 +1,9 @@
 param(
     [string]$GamePath,
-    [string]$LoaderZip,
     [switch]$NonInteractive
 )
 $ErrorActionPreference = 'Stop'
-$LoaderUri = 'https://builds.bepinex.dev/projects/bepinex_be/755/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.755%2B3fab71a.zip'
+$LoaderZip = Join-Path $PSScriptRoot 'vendor/BepInEx.zip'
 $LoaderHash = '3616d6a67f5f595973ec4aa7bd7edaf7f799d5bb9926f7146a6dcc7b4abf478f'
 
 function Assert-PlainFolder([string]$Path) {
@@ -141,15 +140,13 @@ try {
                     throw "An incomplete or different loader already exists: $name. No files were replaced."
                 }
             }
-            [IO.Directory]::CreateDirectory($scratch) | Out-Null
-            if (!$LoaderZip) {
-                $LoaderZip = Join-Path $scratch 'bepinex.zip'
-                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-                Invoke-WebRequest -UseBasicParsing -Uri $LoaderUri -OutFile $LoaderZip
+            if (!(Test-Path -LiteralPath $LoaderZip -PathType Leaf)) {
+                throw 'The bundled vendor/BepInEx.zip is missing. Extract the whole release ZIP.'
             }
             if ((Get-FileHash -LiteralPath $LoaderZip -Algorithm SHA256).Hash -ne $LoaderHash) {
-                throw 'BepInEx download checksum mismatch. Nothing was installed.'
+                throw 'Bundled BepInEx checksum mismatch. Nothing was installed.'
             }
+            [IO.Directory]::CreateDirectory($scratch) | Out-Null
             $loader = Join-Path $scratch 'loader'
             Expand-Archive -LiteralPath $LoaderZip -DestinationPath $loader
             if (!(Test-Path -LiteralPath (Join-Path $loader 'BepInEx/core/BepInEx.Unity.IL2CPP.dll') -PathType Leaf)) {
