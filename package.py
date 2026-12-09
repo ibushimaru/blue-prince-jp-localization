@@ -23,7 +23,7 @@ TEX = re.compile(r"textures/(?![_.])[^/\\:]+\.png", re.I)
 DRAFT = re.compile(r"(^|[-_. ])(preview|draft|ref|compare|before|after|tmp|backup|test)([-_. ]|$)", re.I)
 
 
-def validate(z):
+def validate(z, owner_test=False):
     members = z.infolist()
     if not members or len(members) > 3000 or sum(x.file_size for x in members) > 1024**3:
         raise ValueError("unexpected staging archive size")
@@ -33,7 +33,10 @@ def validate(z):
         raise ValueError("oversized manifest")
     meta = json.loads(z.read("manifest.json"))
     if meta.get("schema") != 1 or meta.get("profile") != "distribution" or meta.get("local_qa_only") is not False:
-        raise ValueError("only cleared distribution payloads may enter this workflow")
+        raise ValueError("invalid distribution payload")
+    expected_profile = True if owner_test else None
+    if meta.get("owner_test_only") is not expected_profile:
+        raise ValueError("owner-test and public staging payloads are not interchangeable")
     files = meta["sha256"]
     if not FIXED <= files.keys() or set(z.namelist()) != {"manifest.json", *(BASE + name for name in files)}:
         raise ValueError("missing or unexpected payload file")
@@ -48,22 +51,29 @@ def validate(z):
     return files
 
 
-def package(staging, output):
+def package(staging, output, owner_test=False):
     if output.exists():
         raise ValueError("output already exists")
+    if owner_test and not output.name.endswith("-Owner-Test-Windows.zip"):
+        raise ValueError("owner-test archive needs the owner-test suffix")
     out = output.with_suffix(output.suffix + ".partial")
     if out.exists():
         raise ValueError("previous packaging attempt still exists")
     try:
         with zipfile.ZipFile(staging) as z:
-            files = validate(z)
+            files = validate(z, owner_test)
             with zipfile.ZipFile(out, "x", compresslevel=3, compression=zipfile.ZIP_DEFLATED) as packed:
                 for name in sorted(files):
                     packed.writestr(BASE + name, z.read(BASE + name))
                 for doc in DOCS:
                     packed.write(Path(__file__).parent / doc, doc)
+                if owner_test:
+                    packed.writestr("OWNER-TEST-ONLY.txt", "Private, pre-release owner test. Do not publish or forward.\n")
         with zipfile.ZipFile(out) as z:
-            if set(z.namelist()) != set(DOCS) | {BASE + name for name in files} or z.testzip():
+            expected = set(DOCS) | {BASE + name for name in files}
+            if owner_test:
+                expected.add("OWNER-TEST-ONLY.txt")
+            if set(z.namelist()) != expected or z.testzip():
                 raise ValueError("distribution ZIP did not verify")
         out.rename(output)
     finally:
@@ -82,9 +92,22 @@ def self_test(root):
                 z.writestr(BASE + k, v)
     fixture(staging, files)
     package(staging, output)
+    owner_fixture = root / "owner-staging.zip"
+    owner_output = root / "Fixture-Owner-Test-Windows.zip"
+    fixture(owner_fixture, files, owner_test_only=True)
+    package(owner_fixture, owner_output, owner_test=True)
+    with zipfile.ZipFile(owner_output) as z:
+        assert "OWNER-TEST-ONLY.txt" in z.namelist()
+    try:
+        package(staging, root / "Unexpected-Owner-Test-Windows.zip", owner_test=True)
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError("ordinary staging passed as an owner-test package")
     invalid = root / "invalid.zip"
     for suffix, data, extra in [
         ("QA package", files, {"local_qa_only": True}),
+        ("owner-only in public pipeline", files, {"owner_test_only": True}),
         ("source font", files | {"fonts/source.otf": b"OTTO"}, {}),
         ("editing data", files | {"nudge_text.tsv": b"header"}, {}),
         ("draft image", files | {"textures/test-draft.png": b"fixture"}, {}),
@@ -104,11 +127,12 @@ if __name__ == "__main__":
     p.add_argument("--input", type=Path)
     p.add_argument("--output", type=Path)
     p.add_argument("--self-test", type=Path)
+    p.add_argument("--owner-test", action="store_true")
     a = p.parse_args()
     if a.self_test:
         a.self_test.mkdir(parents=True, exist_ok=True)
         self_test(a.self_test)
     elif a.input and a.output:
-        package(a.input, a.output)
+        package(a.input, a.output, a.owner_test)
     else:
         p.error("specify input/output or a directory for --self-test")
