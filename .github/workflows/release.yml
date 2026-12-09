@@ -1,0 +1,53 @@
+name: Package Windows distribution
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      draft_tag:
+        description: 'Existing draft release tag (vX.Y.Z or vX.Y.Z-rc.N). Empty means smoke tests only.'
+        required: false
+        type: string
+      input_sha256:
+        description: 'SHA-256 of the approved payload.staged.zip attached to that draft.'
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: python package.py --self-test output
+      - run: .\Test-Install.ps1 -FixtureZip (Resolve-Path output/test-install.zip)
+  draft:
+    needs: smoke
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.draft_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build and attach ZIP to the existing draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.draft_tag }}
+          INPUT_SHA: ${{ inputs.input_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]
+          [[ "$INPUT_SHA" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" == true ]]
+          gh release download "$RELEASE_TAG" --pattern payload.staged.zip
+          echo "$INPUT_SHA  payload.staged.zip" | sha256sum --check --strict
+          out="BluePrince-JP-${RELEASE_TAG}-Windows.zip"
+          python3 package.py --input payload.staged.zip --output "$out"
+          sha256sum "$out" > "$out.sha256"
+          [[ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" == true ]]
+          gh release upload "$RELEASE_TAG" "$out" "$out.sha256"
