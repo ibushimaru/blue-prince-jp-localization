@@ -4,8 +4,7 @@ import argparse
 import hashlib
 import json
 import re
-import shutil
-import urllib.request
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -111,14 +110,32 @@ def fetch_vendor(root):
             continue
         temp = root / f"{name}.partial"
         try:
-            with urllib.request.urlopen(url, timeout=90) as source, temp.open("xb") as target:
-                shutil.copyfileobj(source, target)
+            print(f"Fetching pinned {name}", flush=True)
+            subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location",
+                            "--retry", "2", "--max-time", "90", "--proto", "=https", "--output", str(temp), url],
+                           check=True)
             with temp.open("rb") as f:
                 if hashlib.file_digest(f, "sha256").hexdigest() != VENDOR[name][1]:
                     raise ValueError(f"upstream dependency checksum mismatch: {name}")
             temp.rename(p)
         finally:
             temp.unlink(missing_ok=True)
+
+
+def unpack_vendor(archive, root):
+    root.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(archive) as z:
+        members = z.infolist()
+        if len(members) != len(VENDOR) or set(z.namelist()) != set(VENDOR):
+            raise ValueError("unexpected pinned-dependency staging archive")
+        for name, (_, expected) in VENDOR.items():
+            if z.getinfo(name).file_size > 48 * 1024 * 1024:
+                raise ValueError(f"unexpected upstream dependency size: {name}")
+            content = z.read(name)
+            if hashlib.sha256(content).hexdigest() != expected:
+                raise ValueError(f"upstream dependency checksum mismatch: {name}")
+            with (root / name).open("xb") as f:
+                f.write(content)
 
 
 def package(staging, output, vendor, owner_test=False):
@@ -205,11 +222,14 @@ if __name__ == "__main__":
     p.add_argument("--owner-test", action="store_true")
     p.add_argument("--fetch-vendor", type=Path, help="build-time download of pinned dependencies")
     p.add_argument("--vendor", type=Path, help="directory containing verified upstream dependencies")
+    p.add_argument("--unpack-vendor", type=Path, help="validate approved build-time inputs before use")
     a = p.parse_args()
     if a.fetch_vendor:
         fetch_vendor(a.fetch_vendor)
     elif not a.vendor:
         p.error("specify --vendor with input/output or --self-test")
+    elif a.unpack_vendor:
+        unpack_vendor(a.unpack_vendor, a.vendor)
     elif a.self_test:
         a.self_test.mkdir(parents=True, exist_ok=True)
         self_test(a.self_test, a.vendor)
