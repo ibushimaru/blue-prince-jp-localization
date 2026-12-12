@@ -1,16 +1,20 @@
-param(
+﻿param(
     [string]$GamePath,
     [switch]$NonInteractive
 )
 $ErrorActionPreference = 'Stop'
 $LoaderZip = Join-Path $PSScriptRoot 'vendor/BepInEx.zip'
 $LoaderHash = '3616d6a67f5f595973ec4aa7bd7edaf7f799d5bb9926f7146a6dcc7b4abf478f'
+$UnityBaseVersion = '6000.0.58'
+$UnityBaseName = "$UnityBaseVersion.zip"
+$UnityBaseZip = Join-Path $PSScriptRoot "vendor/$UnityBaseName"
+$UnityBaseHash = 'd981f87af82975a83bc02dd440c976024b39c132ea51a79ad718b18251fecd5d'
 
 function Assert-PlainFolder([string]$Path) {
     if (Test-Path -LiteralPath $Path) {
         $item = Get-Item -LiteralPath $Path -Force
         if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw "Refusing to modify a non-directory or linked folder: $Path"
+            throw "通常のフォルダではないため、変更できません: $Path"
         }
     }
 }
@@ -82,10 +86,10 @@ try {
     $source = Join-Path $PSScriptRoot 'BepInEx/plugins/BluePrinceI18n'
     if (!(Test-Path -LiteralPath (Join-Path $source 'BluePrinceI18n.dll') -PathType Leaf) -or
         !(Test-Path -LiteralPath (Join-Path $source 'fonts/baked-release/catalog.json') -PathType Leaf)) {
-        throw 'Extract the whole release ZIP before running Install.cmd.'
+        throw 'ZIPをすべて展開してから Install.cmd を実行してください。'
     }
     if (Get-Process -Name 'BLUE PRINCE' -ErrorAction SilentlyContinue) {
-        throw 'Exit Blue Prince before installing the mod.'
+        throw 'インストールの前に『Blue Prince』を終了してください。'
     }
     if (!$GamePath) {
         # An archive extracted as a subfolder of the game already has a local target.
@@ -94,16 +98,16 @@ try {
         $candidates = @($candidates)
         if ($candidates.Count -eq 1) {
             $GamePath = $candidates[0]
-            Write-Host "Blue Prince found: $GamePath"
+            Write-Host "ゲームフォルダを確認しました: $GamePath"
         } else {
             if ($NonInteractive) {
-                throw "Found $($candidates.Count) matching Blue Prince locations. Use -GamePath to select one."
+                throw "ゲームフォルダの候補は $($candidates.Count) 件です。-GamePath で指定してください。"
             }
             Add-Type -AssemblyName System.Windows.Forms
             $dialog = New-Object Windows.Forms.FolderBrowserDialog
             $dialog.Description = if ($candidates.Count -gt 1) {
-                'More than one Blue Prince installation was found. Select the one to modify.'
-            } else { 'Blue Prince was not found automatically. Select the game folder (BLUE PRINCE.exe).' }
+                '『Blue Prince』が複数見つかりました。MODを入れるフォルダを選んでください。'
+            } else { 'ゲームフォルダを自動で見つけられませんでした。BLUE PRINCE.exe のあるフォルダを選んでください。' }
             if ($candidates.Count -gt 0) { $dialog.SelectedPath = $candidates[0] }
             $dialog.ShowNewFolderButton = $false
             try {
@@ -115,16 +119,37 @@ try {
     $target = (Resolve-Path -LiteralPath $GamePath).Path
     Assert-PlainFolder $target
     if ($target -eq $PSScriptRoot) {
-        throw 'Extract the release ZIP to a separate folder, not directly into the game folder.'
+        throw 'ZIPはゲームフォルダとは別の場所に展開してください。'
     }
     if (!(Test-BluePrinceFolder $target)) {
-        throw 'Select the Blue Prince game folder, not the BepInEx or download folder.'
+        throw 'BepInExやダウンロード先ではなく、BLUE PRINCE.exe のあるフォルダを選んでください。'
     }
     $bepin = Join-Path $target 'BepInEx'
     $plugins = Join-Path $bepin 'plugins'
     $dest = Join-Path $plugins 'BluePrinceI18n'
     foreach ($dir in @($bepin, $plugins, $dest)) { Assert-PlainFolder $dir }
-    $loaderRoots = @('BepInEx', 'dotnet', 'winhttp.dll', 'doorstop_config.ini', '.doorstop_version', 'changelog.txt')
+    # The vendor changelog is documentation, not a loader component. Keep it
+    # in the bundled archive and leave any changelog already in the game alone.
+    $loaderRoots = @('BepInEx', 'dotnet', 'winhttp.dll', 'doorstop_config.ini', '.doorstop_version')
+
+    # BepInEx uses a named ZIP cache before attempting its default URL. Seed it
+    # only for the matching engine version; do not pin the user's BepInEx config.
+    $seedUnityCache = $false
+    if (Test-Path -LiteralPath $UnityBaseZip) {
+        $bundled = Get-Item -LiteralPath $UnityBaseZip -Force
+        if ($bundled.PSIsContainer -or ($bundled.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            (Get-FileHash -LiteralPath $UnityBaseZip -Algorithm SHA256).Hash -ne $UnityBaseHash) {
+            throw '同梱のUnity補助ファイルを照合できませんでした。ZIPを入手し直してください。'
+        }
+        $player = Get-Item -LiteralPath (Join-Path $target 'UnityPlayer.dll') -Force -ErrorAction SilentlyContinue
+        if ($player -and !$player.PSIsContainer -and !($player.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            $unityVersion = [string]$player.VersionInfo.ProductVersion
+            $seedUnityCache = $unityVersion -match ('^' + [regex]::Escape($UnityBaseVersion) + '(?=\D|$)')
+        }
+    }
+    $unityCache = Join-Path $bepin 'unity-libs'
+    $unityCacheStage = $null
+    $createdUnityCache = $false
     $core = Join-Path $bepin 'core/BepInEx.Unity.IL2CPP.dll'
     $existing = (Test-Path -LiteralPath $core -PathType Leaf) -and
         (Test-Path -LiteralPath (Join-Path $target 'winhttp.dll') -PathType Leaf) -and
@@ -135,33 +160,57 @@ try {
     $backup = $null
     try {
         if (!$existing) {
-            foreach ($name in $loaderRoots) {
-                if (Test-Path -LiteralPath (Join-Path $target $name)) {
-                    throw "An incomplete or different loader already exists: $name. No files were replaced."
-                }
+            $foundLoaderFiles = @($loaderRoots | Where-Object {
+                Test-Path -LiteralPath (Join-Path $target $_)
+            })
+            if ($foundLoaderFiles.Count -gt 0) {
+                $found = $foundLoaderFiles -join '、'
+                throw "ゲームフォルダにBepInExの起動に使うファイルやフォルダが一部だけ見つかったため、インストールを中止しました。既存のファイルは変更していません。検出した項目: $found"
             }
             if (!(Test-Path -LiteralPath $LoaderZip -PathType Leaf)) {
-                throw 'The bundled vendor/BepInEx.zip is missing. Extract the whole release ZIP.'
+                throw '同梱の vendor/BepInEx.zip がありません。ZIPをすべて展開してください。'
             }
             if ((Get-FileHash -LiteralPath $LoaderZip -Algorithm SHA256).Hash -ne $LoaderHash) {
-                throw 'Bundled BepInEx checksum mismatch. Nothing was installed.'
+                throw '同梱のBepInExを照合できませんでした。ZIPを入手し直してください。'
             }
             [IO.Directory]::CreateDirectory($scratch) | Out-Null
             $loader = Join-Path $scratch 'loader'
+            Write-Host 'BepInExを展開しています…'
             Expand-Archive -LiteralPath $LoaderZip -DestinationPath $loader
             if (!(Test-Path -LiteralPath (Join-Path $loader 'BepInEx/core/BepInEx.Unity.IL2CPP.dll') -PathType Leaf)) {
-                throw 'Incomplete BepInEx archive.'
+                throw '同梱のBepInExに必要なファイルがありません。'
             }
+            Write-Host 'BepInExの展開が終わりました。起動用ファイルを配置しています…'
             foreach ($name in $loaderRoots) {
                 $from = Join-Path $loader $name
                 $to = Join-Path $target $name
-                if (!(Test-Path -LiteralPath $from)) { throw "Expected BepInEx file missing: $name" }
-                if (Test-Path -LiteralPath $to) { throw "Destination appeared during install: $name" }
+                if (!(Test-Path -LiteralPath $from)) { throw "BepInExに必要なファイルがありません: $name" }
+                if (Test-Path -LiteralPath $to) { throw "インストール中に既存ファイルが見つかりました: $name" }
                 $added.Add($to)
                 Copy-Item -LiteralPath $from -Destination $to -Recurse -Force
             }
         }
+        if ($seedUnityCache) {
+            Assert-PlainFolder $unityCache
+            $unityDest = Join-Path $unityCache $UnityBaseName
+            if (!(Test-Path -LiteralPath $unityDest)) {
+                if (!(Test-Path -LiteralPath $unityCache)) {
+                    [IO.Directory]::CreateDirectory($unityCache) | Out-Null
+                    $createdUnityCache = $true
+                }
+                $unityCacheStage = Join-Path $unityCache ('.blue-prince-jp-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+                [IO.File]::Copy($UnityBaseZip, $unityCacheStage)
+                [IO.File]::Move($unityCacheStage, $unityDest)
+                $added.Add($unityDest)
+            } else {
+                $prior = Get-Item -LiteralPath $unityDest -Force
+                if ($prior.PSIsContainer -or ($prior.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    throw "既存のUnity補助ファイルを通常のファイルとして開けません: $UnityBaseName"
+                }
+            }
+        }
         [IO.Directory]::CreateDirectory($plugins) | Out-Null
+        Write-Host '日本語ローカライズファイルをコピーしています。完了表示が出るまでお待ちください。'
         Copy-Item -LiteralPath $source -Destination $stage -Recurse
         if (Test-Path -LiteralPath $dest) {
             $backups = Join-Path $target 'BluePrinceJP-backups'
@@ -170,6 +219,7 @@ try {
             $backup = Join-Path $backups ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
             [IO.Directory]::Move($dest, $backup)
         }
+        Write-Host '日本語ローカライズファイルの配置を確定しています…'
         [IO.Directory]::Move($stage, $dest)
     } catch {
         if ($backup -and (Test-Path -LiteralPath $backup) -and !(Test-Path -LiteralPath $dest)) {
@@ -180,12 +230,17 @@ try {
         }
         throw
     } finally {
-        foreach ($path in @($scratch, $stage)) {
-            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+        foreach ($path in @($scratch, $stage, $unityCacheStage)) {
+            if ($path -and (Test-Path -LiteralPath $path)) { Remove-Item -LiteralPath $path -Recurse -Force }
+        }
+        if ($createdUnityCache -and (Test-Path -LiteralPath $unityCache) -and
+            !(Get-ChildItem -LiteralPath $unityCache -Force | Select-Object -First 1)) {
+            Remove-Item -LiteralPath $unityCache -Force
         }
     }
-    if ($backup) { Write-Host "Old mod backed up to: $backup" }
-    Write-Host 'Installed. Launch Blue Prince from Steam. The language switch is in Settings.'
+    if ($backup) { Write-Host "これまでのMODの退避先: $backup" }
+    Write-Host 'インストールが完了しました。Steamから『Blue Prince』を起動してください。'
+    Write-Host 'タイトル画面のLANGUAGEを押して言語を日本語に切り替えてください。'
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
     exit 1

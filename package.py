@@ -17,7 +17,10 @@ FIXED = {
     "fonts/foundation_board.json", "fonts/breakroom_board.json", "fonts/baked-release/catalog.json",
     "textures/bp-mila-hatches.png", "textures/bp-periodic-hatches.png",
 }
-DOCS = ["README.md", "Install.cmd", "Install.ps1"]
+DOCS = ["README.txt", "Install.cmd", "Install.ps1"]
+UNITY_BASE_NAME = "6000.0.58.zip"
+UNITY_BASE_URL = "https://unity.bepinex.dev/libraries/6000.0.58.zip"
+UNITY_BASE_SHA256 = "d981f87af82975a83bc02dd440c976024b39c132ea51a79ad718b18251fecd5d"
 
 # Downloaded only when building the release, never by Install.cmd/Install.ps1.
 VENDOR = {
@@ -63,11 +66,17 @@ SHA = re.compile("[0-9a-f]{64}")
 ATLAS = re.compile("fonts/baked-release/[0-9a-f]{20}/font(?:\\.tbl|(?:\\.0[1-7])?\\.atlas\\.gz)")
 TEX = re.compile(r"textures/(?![_.])[^/\\:]+\.png", re.I)
 DRAFT = re.compile(r"(^|[-_. ])(preview|draft|ref|compare|before|after|tmp|backup|test)([-_. ]|$)", re.I)
+IN_GAME_DRAFT_TEXTURES = {"textures/rp-draft.png"}
+REVIEWED_VIDEOS = {
+    "videos/_INTRO.mov", "videos/RECLAMATION.mov", "videos/THE-TRUE-ENDING.mov",
+    *(f"videos/ALZARA {i}.mov" for i in range(1, 7)), "videos/WINDUP.ja.mp4",
+}
+
 
 
 def validate(z, owner_test=False):
     members = z.infolist()
-    if not members or len(members) > 3000 or sum(x.file_size for x in members) > 1024**3:
+    if not members or len(members) > 3000 or sum(x.file_size for x in members) >= 2 * 1024**3:
         raise ValueError("unexpected staging archive size")
     if len({x.filename.casefold() for x in members}) != len(members):
         raise ValueError("duplicate Windows archive path")
@@ -83,7 +92,8 @@ def validate(z, owner_test=False):
     if not FIXED <= files.keys() or set(z.namelist()) != {"manifest.json", *(BASE + name for name in files)}:
         raise ValueError("missing or unexpected payload file")
     for name, expected in files.items():
-        if name not in FIXED and not (ATLAS.fullmatch(name) or (TEX.fullmatch(name) and not DRAFT.search(name[9:]))):
+        if name not in FIXED and name not in REVIEWED_VIDEOS and not (
+                ATLAS.fullmatch(name) or (TEX.fullmatch(name) and (name in IN_GAME_DRAFT_TEXTURES or not DRAFT.search(name[9:])))):
             raise ValueError(f"development or unexpected file in payload: {name}")
         if not SHA.fullmatch(expected):
             raise ValueError("invalid checksum")
@@ -138,7 +148,13 @@ def unpack_vendor(archive, root):
                 f.write(content)
 
 
-def package(staging, output, vendor, owner_test=False):
+def package(staging, output, vendor, owner_test=False, unity_base_libs=None):
+    if unity_base_libs is not None:
+        if not owner_test:
+            raise ValueError("offline Unity library bundle is limited to private owner tests until cleared")
+        with unity_base_libs.open("rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() != UNITY_BASE_SHA256:
+                raise ValueError("Unity base libraries checksum mismatch")
     if output.exists():
         raise ValueError("output already exists")
     if owner_test and not output.name.endswith("-Owner-Test-Windows.zip"):
@@ -157,13 +173,15 @@ def package(staging, output, vendor, owner_test=False):
                     packed.write(Path(__file__).parent / doc, doc)
                 for name, path in bundle.items():
                     packed.write(path, "vendor/" + name, compress_type=zipfile.ZIP_STORED)
-                packed.writestr("vendor/NOTICE.txt", VENDOR_NOTES)
-                if owner_test:
-                    packed.writestr("OWNER-TEST-ONLY.txt", "Private, pre-release owner test. Do not publish or forward.\n")
+                notes = VENDOR_NOTES
+                if unity_base_libs is not None:
+                    packed.write(unity_base_libs, "vendor/" + UNITY_BASE_NAME, compress_type=zipfile.ZIP_STORED)
+                    notes += f"\nUnity {UNITY_BASE_NAME}: cached BepInEx-hosted base libraries for matching first startup.\nSource: {UNITY_BASE_URL}\n"
+                packed.writestr("vendor/NOTICE.txt", notes)
         with zipfile.ZipFile(out) as z:
             expected = set(DOCS) | {BASE + name for name in files} | {"vendor/" + name for name in VENDOR} | {"vendor/NOTICE.txt"}
-            if owner_test:
-                expected.add("OWNER-TEST-ONLY.txt")
+            if unity_base_libs is not None:
+                expected.add("vendor/" + UNITY_BASE_NAME)
             if set(z.namelist()) != expected or z.testzip():
                 raise ValueError("distribution ZIP did not verify")
         out.rename(output)
@@ -174,7 +192,7 @@ def package(staging, output, vendor, owner_test=False):
 def self_test(root, vendor):
     staging = root / "test-staging.zip"
     output = root / "test-install.zip"
-    files = {name: b"CI fixture only" for name in FIXED}
+    files = {name: b"CI fixture only" for name in FIXED | REVIEWED_VIDEOS | IN_GAME_DRAFT_TEXTURES}
     def fixture(path, data, **extra):
         hashes = {k: hashlib.sha256(v).hexdigest() for k, v in data.items()}
         with zipfile.ZipFile(path, "w") as z:
@@ -187,8 +205,15 @@ def self_test(root, vendor):
     owner_output = root / "Fixture-Owner-Test-Windows.zip"
     fixture(owner_fixture, files, owner_test_only=True)
     package(owner_fixture, owner_output, vendor, owner_test=True)
-    with zipfile.ZipFile(owner_output) as z:
-        assert "OWNER-TEST-ONLY.txt" in z.namelist()
+    with zipfile.ZipFile(output) as public_zip, zipfile.ZipFile(owner_output) as z:
+        assert set(z.namelist()) == set(public_zip.namelist())
+        assert "OWNER-TEST-ONLY.txt" not in z.namelist()
+        assert "README.txt" in public_zip.namelist() and "README.md" not in public_zip.namelist()
+        assert {name for name in public_zip.namelist() if name.startswith(BASE + "videos/")} == {
+            BASE + name for name in REVIEWED_VIDEOS
+        }
+        for name in REVIEWED_VIDEOS | IN_GAME_DRAFT_TEXTURES:
+            assert public_zip.read(BASE + name) == files[name]
         assert hashlib.sha256(z.read("vendor/BepInEx.zip")).hexdigest() == VENDOR["BepInEx.zip"][1]
     try:
         package(staging, root / "Unexpected-Owner-Test-Windows.zip", vendor, owner_test=True)
@@ -203,6 +228,7 @@ def self_test(root, vendor):
         ("source font", files | {"fonts/source.otf": b"OTTO"}, {}),
         ("editing data", files | {"nudge_text.tsv": b"header"}, {}),
         ("draft image", files | {"textures/test-draft.png": b"fixture"}, {}),
+        ("unapproved video", files | {"videos/preview.mov": b"fixture"}, {}),
         ("escape path", files | {"../escape.png": b"fixture"}, {}),
     ]:
         fixture(invalid, data, **extra)
@@ -220,6 +246,7 @@ if __name__ == "__main__":
     p.add_argument("--output", type=Path)
     p.add_argument("--self-test", type=Path)
     p.add_argument("--owner-test", action="store_true")
+    p.add_argument("--unity-base-libs", type=Path, help="pinned Unity 6000.0.58 library cache for private testing")
     p.add_argument("--fetch-vendor", type=Path, help="build-time download of pinned dependencies")
     p.add_argument("--vendor", type=Path, help="directory containing verified upstream dependencies")
     p.add_argument("--unpack-vendor", type=Path, help="validate approved build-time inputs before use")
@@ -234,6 +261,6 @@ if __name__ == "__main__":
         a.self_test.mkdir(parents=True, exist_ok=True)
         self_test(a.self_test, a.vendor)
     elif a.input and a.output:
-        package(a.input, a.output, a.vendor, a.owner_test)
+        package(a.input, a.output, a.vendor, a.owner_test, a.unity_base_libs)
     else:
         p.error("specify input/output or a directory for --self-test")
