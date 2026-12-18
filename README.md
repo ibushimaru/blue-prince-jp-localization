@@ -8,7 +8,7 @@ Windows版『Blue Prince』向けの非公式日本語ローカライズMODで�
 
 ## インストール
 
-1. [Releases](https://github.com/ibushimaru/blue-prince-jp-release/releases) の **BluePrince-JP-`バージョン`-Windows.zip** をダウンロードして展開をおこなってください。
+1. [Releases](https://github.com/ibushimaru/blue-prince-jp-localization/releases) の **BluePrince-JP-`バージョン`-Windows.zip** をダウンロードして展開をおこなってください。
 2. ゲームを終了し、展開したフォルダの `Install.cmd` をダブルクリックします。Steam版およびXbox アプリ版を自動で探します。
 3. ゲームを起動します。最初は英語で表示されるので、タイトル画面の **QUIT** の下にある **LANGUAGE** を押すと日本語に切り替わります。以降は最後に使った言語で起動します。プレイ中はESC→ゲーム設定→言語切替から切り替えられます。
 
