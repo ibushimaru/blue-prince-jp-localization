@@ -14,9 +14,9 @@ Windows版『Blue Prince』向けの非公式日本語ローカライズMODで�
 
    ![通常のタイトル画面で、QUIT GAMEの下にあるLANGUAGEを赤枠と矢印で示した画像](assets/title-language.png)
 
-自動で見つからない場合は、Steamの「管理 → ローカルファイルを閲覧」で開くフォルダか、Xbox アプリ版の `Content` フォルダを指定してください。保護された `WindowsApps` 内には導入できません。
+自動で見つからない場合は、Steamの「管理 → ローカルファイルを閲覧」で開くフォルダか、Xbox アプリ版の `Content` フォルダを指定してください。
 
-新規導入時は、同梱のBepInExからSteam版には [#755](https://builds.bepinex.dev/projects/bepinex_be/755/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.755%2B3fab71a.zip)、Xbox アプリ版には [#788](https://builds.bepinex.dev/projects/bepinex_be/788/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.788%2B5b766a3.zip) を自動で選びます。導入済みのBepInExはそのまま使います。初回起動時はBepInExの準備に時間がかかることがあります。
+初回起動時はBepInExの準備に時間がかかることがあります。
 
 ## アンインストール
 
