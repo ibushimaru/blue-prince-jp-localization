@@ -32,6 +32,14 @@ VENDOR = {
         "https://codeload.github.com/BepInEx/BepInEx/zip/3fab71a1914132a1ce3a545caf3192da603f2258",
         "12781a0a4564e99f8b31f290c28199ce30f81aa2a236991a4a7df4111ac0d45c",
     ),
+    "BepInEx-Xbox.zip": (
+        "https://builds.bepinex.dev/projects/bepinex_be/788/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.788%2B5b766a3.zip",
+        "f4cc496bd098a0df4164b81e3737297707f13a47c2478dba2f60eefab784817a",
+    ),
+    "BepInEx-Xbox-source.zip": (
+        "https://codeload.github.com/BepInEx/BepInEx/zip/5b766a3b7f6c164d4798924a93f3acf4db769d06",
+        "ccea1256ef0552f51be640bf5e38f45667d3f95d609ea95ce386338a952993d0",
+    ),
     "LICENSE": (
         "https://raw.githubusercontent.com/BepInEx/BepInEx/3fab71a1914132a1ce3a545caf3192da603f2258/LICENSE",
         "f2ceca48af033d8adf337a8f9453e633cfad10a1f8c9fec2e5ae55a2d8ffe952",
@@ -49,14 +57,15 @@ VENDOR = {
         "55ff71c32f96483c2f4e061eb78ee9bf3d8d562d00143c67b361bb4ce989fe44",
     ),
 }
-VENDOR_NOTES = """BepInEx 6.0.0-be.755 / Unity IL2CPP / Windows x64
+VENDOR_NOTES = """BepInEx / Unity IL2CPP / Windows x64
+Both archives are unmodified upstream builds. Only one is installed.
+Steam: BepInEx.zip 6.0.0-be.755
+Source: BepInEx-source.zip (3fab71a1914132a1ce3a545caf3192da603f2258)
+Xbox app: BepInEx-Xbox.zip 6.0.0-be.788
+Source: BepInEx-Xbox-source.zip (5b766a3b7f6c164d4798924a93f3acf4db769d06)
+BepInEx is licensed under the GNU Lesser General Public License (see LICENSE).
 
-BepInEx.zip is the unmodified upstream build. Only this archive is used by the installer.
-BepInEx is licensed under the GNU Lesser General Public License (see LICENSE);
-the matching BepInEx source at commit 3fab71a1914132a1ce3a545caf3192da603f2258
-is included in BepInEx-source.zip.
-
-The upstream archive includes UnityDoorstop 4.5.0, licensed under the GNU
+Each upstream archive includes UnityDoorstop 4.5.0, licensed under the GNU
 Lesser General Public License (see UnityDoorstop-source.zip), and the .NET
 6.0.7 runtime (see dotnet-LICENSE.TXT and dotnet-THIRD-PARTY-NOTICES.TXT).
 The runtime build used by BepInEx is at https://github.com/BepInEx/dotnet-runtime/releases/tag/6.0.7

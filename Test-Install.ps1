@@ -137,6 +137,51 @@ try {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -GamePath $game -NonInteractive
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $expected 'BluePrinceI18n.dll'))) { throw 'Reinstall failed.' }
     Write-Host 'Uninstall passed: rollback, complete removal, backup, preservation, repeat and reinstall.'
+    # Simulate a second installation registered by the Xbox app, without Store access.
+    $parent = Join-Path $root 'Xbox library/CustomGameId'
+    $content = Join-Path $parent 'Content'
+    [IO.Directory]::CreateDirectory($content) | Out-Null
+    $manifest = Join-Path $content 'MicrosoftGame.config'
+    $xcore = Join-Path $content 'BepInEx/core/BepInEx.Unity.IL2CPP.dll'
+    $score = Join-Path $game 'BepInEx/core/BepInEx.Unity.IL2CPP.dll'
+    $xplugin = Join-Path $content 'BepInEx/plugins/BluePrinceI18n/BluePrinceI18n.dll'
+    $xml = '<Game xmlns="urn:fixture"><Identity Name="RawFury.BluePrince"/><StoreId>9PFRTPRQ569Q</StoreId><ExecutableList><Executable Name="BluePrince-Win64.exe"/></ExecutableList></Game>'
+    foreach ($name in @('BLUE PRINCE.exe','GameAssembly.dll')) {
+        [IO.File]::WriteAllText((Join-Path $content $name),'fixture')
+    }
+    foreach ($bad in @('<Game', $xml.Replace('RawFury.BluePrince','Other.Game'), $xml.Replace('9PFRTPRQ569Q','OtherId'))) {
+        [IO.File]::WriteAllText($manifest,$bad)
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -GamePath $content -NonInteractive
+        if ($LASTEXITCODE -eq 0 -or (Test-Path $xcore)) { throw 'Invalid Xbox manifest was accepted.' }
+    }
+    [IO.File]::WriteAllText($manifest,$xml)
+    Rename-Item -LiteralPath (Join-Path $content 'BLUE PRINCE.exe') -NewName 'BluePrince-Win64.exe'
+    $mock = Join-Path $root 'MockStore.ps1'
+    Set-Content -LiteralPath $mock -Encoding ascii -Value @'
+param($Installer,$Location)
+function Get-AppxPackage {
+    param($Name,$ErrorAction)
+    if ($Name -eq 'RawFury.BluePrince') {
+        [pscustomobject]@{InstallLocation=$Location; PackageFamilyName='RawFury.BluePrince_9s0pnehqffj7t'}
+    }
+}
+& $Installer -NonInteractive
+exit $LASTEXITCODE
+'@
+    if ((Get-FileHash -LiteralPath $score).Hash -ne '63f05053e533caf73ec12d9429873ca2d97897b99de551e9f4ac8dc81510e6da') { throw 'Unexpected Steam loader.' }
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $mock $ps $parent
+    if ($LASTEXITCODE -eq 0 -or (Test-Path $xcore)) { throw 'Installer silently picked one of two editions.' }
+    Remove-Item -LiteralPath $asm
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $mock $ps $parent
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path $xplugin) -or
+        (Get-FileHash -LiteralPath $xcore).Hash -ne '46cf1ef802bdf8cb6587fc1e4d98f7af1073a60487b39a64e230e6f6e4c23aec') { throw 'Xbox detection or loader selection failed.' }
+    New-Item -ItemType File -Path $asm | Out-Null
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -GamePath $parent -Uninstall -NonInteractive
+    $backups = @(Get-ChildItem -LiteralPath (Split-Path $parent -Parent) -Directory -Filter 'BluePrince-Mods-*')
+    if ($LASTEXITCODE -ne 0 -or $backups.Count -ne 1 -or (Test-Path $xcore) -or
+        !(Test-Path (Join-Path $backups[0].FullName 'BepInEx/plugins/BluePrinceI18n/BluePrinceI18n.dll')) -or
+        !(Test-Path $score) -or [IO.File]::ReadAllText($manifest) -ne $xml) { throw 'Xbox uninstall did not isolate the selected game.' }
+    Write-Host 'Xbox fixtures passed: identity checks, ambiguous editions, registered install, loader hash and isolated uninstall.'
 } finally {
     if ($oldPath) {
         Set-ItemProperty -LiteralPath $reg -Name SteamPath -Value $oldPath.Value

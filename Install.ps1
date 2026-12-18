@@ -19,13 +19,111 @@ function Assert-PlainFolder([string]$Path) {
         }
     }
 }
-function Test-BluePrinceFolder([string]$Path) {
-    if (!$Path -or !(Test-Path -LiteralPath $Path -PathType Container)) { return $false }
-    foreach ($name in @('BLUE PRINCE.exe', 'GameAssembly.dll')) {
-        $f = Get-Item -LiteralPath (Join-Path $Path $name) -Force -ErrorAction SilentlyContinue
-        if (!$f -or $f.PSIsContainer -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+function Test-RegularFile([string]$File) {
+    $f = Get-Item -LiteralPath $File -Force -ErrorAction SilentlyContinue
+    return ($f -and !$f.PSIsContainer -and !($f.Attributes -band [IO.FileAttributes]::ReparsePoint))
+}
+
+function Get-BluePrinceGame([string]$Path) {
+    if (!$Path -or $Path -notmatch '^[a-zA-Z]:[\\/]' -or $Path -match '[\\/]WindowsApps([\\/]|$)') { return }
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+    $Path = $item.FullName.TrimEnd('\')
+    if (!(Test-RegularFile (Join-Path $Path 'GameAssembly.dll'))) { return }
+    $config = Join-Path $Path 'MicrosoftGame.config'
+    $names = @('BLUE PRINCE.exe')
+    $edition = 'Steam'
+    if (Test-Path -LiteralPath $config -ErrorAction SilentlyContinue) {
+        # Fail closed for a malformed manifest or a different Xbox title.
+        if (!(Test-RegularFile $config)) { return }
+        try {
+            $settings = [Xml.XmlReaderSettings]::new()
+            $settings.DtdProcessing = 'Prohibit'
+            $settings.MaxCharactersInDocument = 1048576
+            $settings.XmlResolver = $null
+            $reader = [Xml.XmlReader]::Create($config, $settings)
+            $doc = [Xml.XmlDocument]::new()
+            $doc.XmlResolver = $null
+            try { $doc.Load($reader) } finally { $reader.Dispose() }
+            if ($doc.DocumentElement.LocalName -ne 'Game') { return }
+            $id = $doc.DocumentElement.SelectSingleNode("./*[local-name()='Identity']/@Name")
+            $store = $doc.DocumentElement.SelectSingleNode("./*[local-name()='StoreId']")
+            if ((!$id -and !$store) -or ($id -and $id.Value -ne 'RawFury.BluePrince') -or
+                ($store -and $store.InnerText.Trim() -ne '9PFRTPRQ569Q')) { return }
+            $edition = 'Xbox'
+            $names += 'BluePrince.exe'
+            foreach ($node in $doc.SelectNodes("//*[local-name()='ExecutableList']/*[local-name()='Executable']/@Name")) {
+                $exe = $node.Value -replace '^\.[\\/]', ''
+                if ($exe -match '^[^\\/:*?"<>|]+\.exe$' -and $exe -ne 'gamelaunchhelper.exe') { $names += $exe }
+            }
+        } catch { return }
+    } elseif ($item.Name -eq 'Content' -or $Path -match '[\\/]XboxGames[\\/]') {
+        # A missing game manifest must never silently select the Steam loader.
+        if ($item.Name -ne 'Content' -or $item.Parent.Name -notmatch '^Blue\s*Prince$') { return }
+        $edition = 'Xbox'
+        $names += 'BluePrince.exe'
     }
-    return $true
+    foreach ($name in $names) {
+        if (Test-RegularFile (Join-Path $Path $name)) {
+            return [pscustomobject]@{ Path=$Path; Edition=$edition; Process=[IO.Path]::GetFileNameWithoutExtension($name) }
+        }
+    }
+}
+
+function Find-XboxGameFolders {
+    # App packages can be installed outside the default XboxGames library.
+    if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
+        try {
+            foreach ($pkg in (Get-AppxPackage -Name 'RawFury.BluePrince' -ErrorAction SilentlyContinue)) {
+                $loc = $pkg.InstallLocation
+                if ($pkg.PackageFamilyName -eq 'RawFury.BluePrince_9s0pnehqffj7t' -and $loc -match '^[A-Za-z]:\\') {
+                    $loc
+                    [IO.Path]::Combine($loc,'Content')
+                }
+            }
+        } catch { Write-Verbose $_.Exception.Message }
+    }
+    foreach ($drive in [IO.DriveInfo]::GetDrives()) {
+        if ($drive.DriveType -ne 'Fixed' -or !$drive.IsReady) { continue }
+        $library = [IO.Path]::Combine($drive.Name, 'XboxGames')
+        foreach ($dir in (Get-ChildItem -LiteralPath $library -Directory -ErrorAction SilentlyContinue)) {
+            if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            [IO.Path]::Combine($dir.FullName,'Content')
+            if ($dir.Name -match '^Blue\s*Prince$') { $dir.FullName }
+        }
+    }
+}
+
+function Select-BluePrinceGame($Games) {
+    Add-Type -AssemblyName System.Windows.Forms
+    $form = [Windows.Forms.Form]::new()
+    try {
+        $form.Text = 'Blue Prince  |  対象のゲームを選んでください'
+        $form.StartPosition = 'CenterScreen'
+        $form.Width = 760
+        $form.Height = 260
+        $list = [Windows.Forms.ListBox]::new()
+        $list.Dock = 'Fill'
+        $list.HorizontalScrollbar = $true
+        foreach ($game in $Games) {
+            $label = if ($game.Edition -eq 'Xbox') { 'Xbox アプリ（PC Game Pass・実機未検証）' } else { 'Steam' }
+            [void]$list.Items.Add("$label   $($game.Path)")
+        }
+        $ok = [Windows.Forms.Button]::new()
+        $ok.Text = '選択'
+        $ok.Dock = 'Bottom'
+        $ok.DialogResult = 'OK'
+        $ok.Enabled = $false
+        $list.Add_SelectedIndexChanged({ $ok.Enabled = $list.SelectedIndex -ge 0 })
+        $cancel = [Windows.Forms.Button]::new()
+        $cancel.Text = 'キャンセル'
+        $cancel.Dock = 'Bottom'
+        $cancel.DialogResult = 'Cancel'
+        $form.Controls.AddRange(@($list,$ok,$cancel))
+        $form.AcceptButton = $ok
+        $form.CancelButton = $cancel
+        if ($form.ShowDialog() -eq 'OK' -and $list.SelectedIndex -ge 0) { return $Games[$list.SelectedIndex].Path }
+    } finally { $form.Dispose() }
 }
 
 function Read-SteamPath([string]$Value) {
@@ -72,18 +170,18 @@ function Find-BluePrinceGameFolders {
         $leaf = $m.Groups[1].Value
         if ($leaf -match '[\\/:*?"<>|]' -or $leaf.EndsWith('.') -or $leaf.EndsWith(' ')) { continue }
         $candidate = Join-Path (Join-Path $apps 'common') $leaf
-        if (Test-BluePrinceFolder $candidate) { $found += (Resolve-Path -LiteralPath $candidate).Path }
+        if ((Get-BluePrinceGame $candidate).Edition -eq 'Steam') { $found += (Resolve-Path -LiteralPath $candidate).Path }
     }
     if (!$sawManifest) {
         foreach ($library in ($libraries | Sort-Object -Unique)) {
             $candidate = Join-Path $library 'steamapps/common/Blue Prince'
-            if (Test-BluePrinceFolder $candidate) { $found += (Resolve-Path -LiteralPath $candidate).Path }
+            if ((Get-BluePrinceGame $candidate).Edition -eq 'Steam') { $found += (Resolve-Path -LiteralPath $candidate).Path }
         }
     }
     $found | Sort-Object -Unique
 }
 
-function Move-BluePrinceMods([string]$Target, [string[]]$Names, [switch]$Silent) {
+function Move-BluePrinceMods([string]$Target, [string[]]$Names, [switch]$Silent, $Game) {
     # Move only these top-level entries, never enumerate or delete a plugin tree.
     $bep = Join-Path $Target 'BepInEx'
     $items = @()
@@ -110,6 +208,7 @@ function Move-BluePrinceMods([string]$Target, [string[]]$Names, [switch]$Silent)
         }
     }
     $parent = [IO.Directory]::GetParent($Target)
+    if ($Game.Edition -eq 'Xbox' -and (Split-Path -Leaf $Target) -eq 'Content') { $parent = $parent.Parent }
     if (!$parent) { throw 'ゲームフォルダの場所を確認してください。' }
     $save = Join-Path $parent.FullName ('BluePrince-Mods-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
     if (!$Silent) {
@@ -129,7 +228,7 @@ $save
         $answer = [Windows.Forms.MessageBox]::Show($question, 'Blue Prince アンインストール', 'YesNo', 'Warning', 'Button2')
         if ($answer -ne [Windows.Forms.DialogResult]::Yes) { Write-Host 'キャンセルしました。'; return }
     }
-    if (Get-Process -Name 'BLUE PRINCE' -ErrorAction SilentlyContinue) {
+    if (Get-Process -Name $Game.Process -ErrorAction SilentlyContinue) {
         throw 'ゲームを終了してから、もう一度実行してください。'
     }
     $moved = [Collections.Generic.List[object]]::new()
@@ -170,27 +269,25 @@ try {
         !(Test-Path -LiteralPath (Join-Path $source 'fonts/baked-release/catalog.json') -PathType Leaf))) {
         throw 'ZIPをすべて展開してから Install.cmd を実行してください。'
     }
-    if (Get-Process -Name 'BLUE PRINCE' -ErrorAction SilentlyContinue) {
-        throw '『Blue Prince』を終了してから実行してください。'
-    }
     if (!$GamePath) {
-        # An archive extracted as a subfolder of the game already has a local target.
-        $nearby = Split-Path -Parent $PSScriptRoot | Where-Object { Test-BluePrinceFolder $_ }
-        $candidates = if ($nearby) { @($nearby) } else { @(Find-BluePrinceGameFolders) }
-        $candidates = @($candidates)
+        $paths = @(Find-BluePrinceGameFolders)
+        $paths += Split-Path -Parent $PSScriptRoot
+        foreach ($loc in (Find-XboxGameFolders)) {
+            $game = Get-BluePrinceGame $loc
+            if ($game.Edition -eq 'Xbox') { $paths += $game.Path }
+        }
+        $candidates = @($paths | ForEach-Object { Get-BluePrinceGame $_ } | Sort-Object Path -Unique)
         if ($candidates.Count -eq 1) {
-            $GamePath = $candidates[0]
-            Write-Host "ゲームフォルダを確認しました: $GamePath"
+            $GamePath = $candidates[0].Path
+        } elseif ($NonInteractive) {
+            throw "ゲームフォルダの候補は $($candidates.Count) 件です。-GamePath で指定してください。"
+        } elseif ($candidates.Count -gt 1) {
+            $GamePath = Select-BluePrinceGame $candidates
+            if (!$GamePath) { exit 0 }
         } else {
-            if ($NonInteractive) {
-                throw "ゲームフォルダの候補は $($candidates.Count) 件です。-GamePath で指定してください。"
-            }
             Add-Type -AssemblyName System.Windows.Forms
             $dialog = New-Object Windows.Forms.FolderBrowserDialog
-            $dialog.Description = if ($candidates.Count -gt 1) {
-                '『Blue Prince』が複数見つかりました。MODを入れるフォルダを選んでください。'
-            } else { 'ゲームフォルダを自動で見つけられませんでした。BLUE PRINCE.exe のあるフォルダを選んでください。' }
-            if ($candidates.Count -gt 0) { $dialog.SelectedPath = $candidates[0] }
+            $dialog.Description = 'Blue Prince のゲームフォルダを選んでください。Xbox アプリ版では Content を選択します。'
             $dialog.ShowNewFolderButton = $false
             try {
                 if ($dialog.ShowDialog() -ne [Windows.Forms.DialogResult]::OK) { exit 0 }
@@ -198,14 +295,34 @@ try {
             } finally { $dialog.Dispose() }
         }
     }
-    $target = (Get-Item -LiteralPath $GamePath -Force).FullName
+    $folder = (Get-Item -LiteralPath $GamePath -Force).FullName
+    Assert-PlainFolder $folder
+    $game = Get-BluePrinceGame $folder
+    if (!$game -and !(Test-Path -LiteralPath (Join-Path $folder 'GameAssembly.dll'))) {
+        $child = Get-BluePrinceGame (Join-Path $folder 'Content')
+        if ($child.Edition -eq 'Xbox') { $game = $child }
+    }
+    if (!$game) { throw 'Blue Prince のゲームファイルを確認できません。Steam版のゲームフォルダか、Xbox アプリ版の Content を選んでください。' }
+    $target = $game.Path
     Assert-PlainFolder $target
-    if ($target -eq $PSScriptRoot) {
-        throw 'ZIPはゲームフォルダとは別の場所に展開してください。'
+    if ($target -eq $PSScriptRoot) { throw 'ZIPはゲームフォルダとは別の場所に展開してください。' }
+    if (Get-Process -Name $game.Process -ErrorAction SilentlyContinue) {
+        throw '『Blue Prince』を終了してから実行してください。'
     }
-    if (!(Test-BluePrinceFolder $target)) {
-        throw 'BepInExやダウンロード先ではなく、BLUE PRINCE.exe のあるフォルダを選んでください。'
+    $launcher = 'Steam'
+    if ($game.Edition -eq 'Xbox') {
+        $launcher = 'Xbox アプリ'
+        $LoaderZip = Join-Path $PSScriptRoot 'vendor/BepInEx-Xbox.zip'
+        $LoaderHash = 'f4cc496bd098a0df4164b81e3737297707f13a47c2478dba2f60eefab784817a'
+        $warning = 'Xbox アプリ版（PC Game Passを含む）は実機未検証です。'
+        Write-Host $warning
+        if (!$NonInteractive -and !$Uninstall) {
+            Add-Type -AssemblyName System.Windows.Forms
+            $message = @($warning,'このフォルダにインストールしますか？',$target) -join [Environment]::NewLine
+            if ([Windows.Forms.MessageBox]::Show($message,'Blue Prince','YesNo','Warning','Button2') -ne 'Yes') { exit 0 }
+        }
     }
+    Write-Host "$launcher  $target"
     $bepin = Join-Path $target 'BepInEx'
     $plugins = Join-Path $bepin 'plugins'
     $dest = Join-Path $plugins 'BluePrinceI18n'
@@ -215,7 +332,7 @@ try {
     $loaderRoots = @('BepInEx', 'dotnet', 'winhttp.dll', 'doorstop_config.ini', '.doorstop_version')
 
     if ($Uninstall) {
-        Move-BluePrinceMods -Target $target -Names ($loaderRoots + 'BluePrinceJP-backups') -Silent:$NonInteractive
+        Move-BluePrinceMods -Target $target -Names ($loaderRoots + 'BluePrinceJP-backups') -Silent:$NonInteractive -Game $game
         exit 0
     }
 
@@ -255,7 +372,7 @@ try {
                 throw "ゲームフォルダにBepInExの起動に使うファイルやフォルダが一部だけ見つかったため、インストールを中止しました。既存のファイルは変更していません。検出した項目: $found"
             }
             if (!(Test-Path -LiteralPath $LoaderZip -PathType Leaf)) {
-                throw '同梱の vendor/BepInEx.zip がありません。ZIPをすべて展開してください。'
+                throw '同梱のBepInExがありません。ZIPをすべて展開してください。'
             }
             if ((Get-FileHash -LiteralPath $LoaderZip -Algorithm SHA256).Hash -ne $LoaderHash) {
                 throw '同梱のBepInExを照合できませんでした。ZIPを入手し直してください。'
@@ -326,7 +443,7 @@ try {
         }
     }
     if ($backup) { Write-Host "これまでのMODの退避先: $backup" }
-    Write-Host 'インストールが完了しました。Steamから『Blue Prince』を起動してください。'
+    Write-Host "インストールが完了しました。$($launcher)から『Blue Prince』を起動してください。"
     Write-Host 'タイトル画面のLANGUAGEを押して言語を日本語に切り替えてください。'
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
