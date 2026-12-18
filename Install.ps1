@@ -1,6 +1,7 @@
 ﻿param(
     [string]$GamePath,
-    [switch]$NonInteractive
+    [switch]$NonInteractive,
+    [switch]$Uninstall
 )
 $ErrorActionPreference = 'Stop'
 $LoaderZip = Join-Path $PSScriptRoot 'vendor/BepInEx.zip'
@@ -82,14 +83,95 @@ function Find-BluePrinceGameFolders {
     $found | Sort-Object -Unique
 }
 
+function Move-BluePrinceMods([string]$Target, [string[]]$Names, [switch]$Silent) {
+    # Move only these top-level entries, never enumerate or delete a plugin tree.
+    $bep = Join-Path $Target 'BepInEx'
+    $items = @()
+    foreach ($name in $Names) {
+        $path = Join-Path $Target $name
+        if (!(Test-Path -LiteralPath $path)) { continue }
+        $item = Get-Item -Force -LiteralPath $path
+        $dir = $name -in @('BepInEx', 'dotnet', 'BluePrinceJP-backups')
+        if (($item.PSIsContainer -ne $dir) -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "通常のファイルまたはフォルダではないため、処理を中止しました。 $path"
+        }
+        $items += $item
+    }
+    if (!$items.Count) { Write-Host '取り外すMODは見つかりませんでした。'; return }
+    Assert-PlainFolder (Join-Path $bep 'core')
+    if (!(Test-Path -LiteralPath (Join-Path $bep 'core/BepInEx.Unity.IL2CPP.dll') -PathType Leaf)) {
+        throw 'Blue Prince用のBepInExを確認できません。何も移動していません。'
+    }
+    $config = Join-Path $Target 'doorstop_config.ini'
+    if (Test-Path -LiteralPath $config) {
+        $ini = [IO.File]::ReadAllText($config).Replace('\','/')
+        if ($ini -notmatch '(?im)^\s*target_assembly\s*=\s*\.?/?BepInEx/core/BepInEx\.Unity\.IL2CPP\.dll\s*$') {
+            throw '起動設定が標準のBepInExと異なるため、何も移動していません。'
+        }
+    }
+    $parent = [IO.Directory]::GetParent($Target)
+    if (!$parent) { throw 'ゲームフォルダの場所を確認してください。' }
+    $save = Join-Path $parent.FullName ('BluePrince-Mods-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
+    if (!$Silent) {
+        Add-Type -AssemblyName System.Windows.Forms
+        $question = @"
+日本語MODとBepInExをまとめて取り外しますか？
+
+以前から入っていたBepInExの他のMODもすべて無効になります。
+ゲーム本体とセーブデータはそのままです。
+
+ゲームフォルダ
+$Target
+
+退避先
+$save
+"@
+        $answer = [Windows.Forms.MessageBox]::Show($question, 'Blue Prince アンインストール', 'YesNo', 'Warning', 'Button2')
+        if ($answer -ne [Windows.Forms.DialogResult]::Yes) { Write-Host 'キャンセルしました。'; return }
+    }
+    if (Get-Process -Name 'BLUE PRINCE' -ErrorAction SilentlyContinue) {
+        throw 'ゲームを終了してから、もう一度実行してください。'
+    }
+    $moved = [Collections.Generic.List[object]]::new()
+    New-Item -ItemType Directory -Path $save -ErrorAction Stop | Out-Null
+    try {
+        foreach ($item in $items) {
+            $to = Join-Path $save $item.Name
+            if ($item.PSIsContainer) { [IO.Directory]::Move($item.FullName, $to) }
+            else { [IO.File]::Move($item.FullName, $to) }
+            $moved.Add($item)
+        }
+    } catch {
+        $reason = $_.Exception.Message
+        $failed = @()
+        for ($i = $moved.Count - 1; $i -ge 0; $i--) {
+            $item = $moved[$i]
+            $from = Join-Path $save $item.Name
+            try {
+                if ($item.PSIsContainer) { [IO.Directory]::Move($from, $item.FullName) }
+                else { [IO.File]::Move($from, $item.FullName) }
+            } catch { $failed += $item.Name }
+        }
+        if ($failed.Count) { throw "元に戻せなかった項目があります。退避先を確認してください。 $save ($($failed -join ', '))" }
+        try { [IO.Directory]::Delete($save, $false) } catch {}
+        throw "取り外しを中止し、移動済みの項目を元に戻しました。 $reason"
+    }
+    Write-Host 'アンインストールが完了しました。'
+    Write-Host "退避先 $save"
+    Write-Host '動作確認後、不要になった退避フォルダは削除できます。'
+}
+
 try {
+    if ($Uninstall -and $NonInteractive -and !$GamePath) {
+        throw '自動処理の場合はゲームフォルダを指定してください。'
+    }
     $source = Join-Path $PSScriptRoot 'BepInEx/plugins/BluePrinceI18n'
-    if (!(Test-Path -LiteralPath (Join-Path $source 'BluePrinceI18n.dll') -PathType Leaf) -or
-        !(Test-Path -LiteralPath (Join-Path $source 'fonts/baked-release/catalog.json') -PathType Leaf)) {
+    if (!$Uninstall -and (!(Test-Path -LiteralPath (Join-Path $source 'BluePrinceI18n.dll') -PathType Leaf) -or
+        !(Test-Path -LiteralPath (Join-Path $source 'fonts/baked-release/catalog.json') -PathType Leaf))) {
         throw 'ZIPをすべて展開してから Install.cmd を実行してください。'
     }
     if (Get-Process -Name 'BLUE PRINCE' -ErrorAction SilentlyContinue) {
-        throw 'インストールの前に『Blue Prince』を終了してください。'
+        throw '『Blue Prince』を終了してから実行してください。'
     }
     if (!$GamePath) {
         # An archive extracted as a subfolder of the game already has a local target.
@@ -116,7 +198,7 @@ try {
             } finally { $dialog.Dispose() }
         }
     }
-    $target = (Resolve-Path -LiteralPath $GamePath).Path
+    $target = (Get-Item -LiteralPath $GamePath -Force).FullName
     Assert-PlainFolder $target
     if ($target -eq $PSScriptRoot) {
         throw 'ZIPはゲームフォルダとは別の場所に展開してください。'
@@ -131,6 +213,11 @@ try {
     # The vendor changelog is documentation, not a loader component. Keep it
     # in the bundled archive and leave any changelog already in the game alone.
     $loaderRoots = @('BepInEx', 'dotnet', 'winhttp.dll', 'doorstop_config.ini', '.doorstop_version')
+
+    if ($Uninstall) {
+        Move-BluePrinceMods -Target $target -Names ($loaderRoots + 'BluePrinceJP-backups') -Silent:$NonInteractive
+        exit 0
+    }
 
     # BepInEx uses a named ZIP cache before attempting its default URL. Seed it
     # only for the matching engine version; do not pin the user's BepInEx config.

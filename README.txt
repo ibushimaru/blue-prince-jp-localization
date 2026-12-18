@@ -20,9 +20,16 @@ Steamの「管理」→「ローカルファイルを閲覧」で確認できま
 
 ■ アンインストール
 
-ゲームを終了し、ゲームフォルダ内の BepInEx/plugins/BluePrinceI18n を
-ゲームフォルダの外に移してください。
-ほかのMODがBepInExを使っている場合は、BepInEx自体は残してください。
+1. ゲームを終了し、展開したフォルダの Uninstall.cmd をダブルクリックします。
+2. ゲームフォルダと退避先を確認し、「はい」を押します。
+
+以前から入っていたBepInExと、その配下の他のMODもすべて外れます。
+設定や旧版のバックアップも含め、ゲームフォルダと同じ階層の
+BluePrince-Mods-日時-識別子 フォルダに移動します。
+退避先に必要なものがないことを確認してから、不要な場合は削除してください。
+
+他のMODを残す場合は Uninstall.cmd を使わず、ゲームを終了してから
+BepInEx/plugins/BluePrinceI18n だけをゲームフォルダの外へ移してください。
 
 同梱物のライセンス表記:
 - MODで使う書体など: BepInEx/plugins/BluePrinceI18n/THIRD_PARTY_NOTICES.txt

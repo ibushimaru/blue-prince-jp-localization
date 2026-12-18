@@ -17,7 +17,7 @@ FIXED = {
     "fonts/foundation_board.json", "fonts/breakroom_board.json", "fonts/baked-release/catalog.json",
     "textures/bp-mila-hatches.png", "textures/bp-periodic-hatches.png",
 }
-DOCS = ["README.txt", "Install.cmd", "Install.ps1"]
+DOCS = ["README.txt", "Install.cmd", "Uninstall.cmd", "Install.ps1"]
 UNITY_BASE_NAME = "6000.0.58.zip"
 UNITY_BASE_URL = "https://unity.bepinex.dev/libraries/6000.0.58.zip"
 UNITY_BASE_SHA256 = "d981f87af82975a83bc02dd440c976024b39c132ea51a79ad718b18251fecd5d"

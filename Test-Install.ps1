@@ -103,6 +103,40 @@ try {
         throw 'Update did not isolate the old version.'
     }
     Write-Host 'Installer smoke passed: Steam secondary-library detection, rejection of ambiguous/incomplete copies and missing/corrupted loader, offline clean install, and update backup.'
+    # Include a pre-existing plugin, config, the prior install, and unrelated game data.
+    $plugin = Join-Path $game 'BepInEx/plugins/OtherMod.dll'
+    $config = Join-Path $game 'BepInEx/config/other.cfg'
+    [IO.Directory]::CreateDirectory((Split-Path $config -Parent)) | Out-Null
+    [IO.File]::WriteAllText($plugin, 'other mod')
+    [IO.File]::WriteAllText($config, 'other config')
+    $protected = Join-Path $game 'save-example.dat'
+    [IO.File]::WriteAllText($protected, 'unchanged')
+    if (!(Test-Path -LiteralPath (Join-Path $package 'Uninstall.cmd') -PathType Leaf)) { throw 'Missing uninstall launcher.' }
+    $roots = @('BepInEx','dotnet','winhttp.dll','doorstop_config.ini','.doorstop_version','BluePrinceJP-backups')
+    $lock = [IO.File]::Open((Join-Path $game 'winhttp.dll'),'Open','Read','None')
+    try {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -GamePath $game -Uninstall -NonInteractive
+        if ($LASTEXITCODE -eq 0) { throw 'Uninstall should stop on a locked file.' }
+    } finally { $lock.Dispose() }
+    foreach ($n in $roots) {
+        if (!(Test-Path -LiteralPath (Join-Path $game $n))) { throw "Failed rollback for $n" }
+    }
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -GamePath $game -Uninstall -NonInteractive
+    if ($LASTEXITCODE -ne 0) { throw 'Uninstall failed.' }
+    $saved = @(Get-ChildItem -LiteralPath (Split-Path $game -Parent) -Directory -Filter 'BluePrince-Mods-*')
+    if ($saved.Count -ne 1) { throw 'Expected one external backup.' }
+    foreach ($n in $roots) {
+        if ((Test-Path -LiteralPath (Join-Path $game $n)) -or !(Test-Path -LiteralPath (Join-Path $saved[0].FullName $n))) { throw "Uninstall missed $n" }
+    }
+    if ([IO.File]::ReadAllText((Join-Path $saved[0].FullName 'BepInEx/plugins/OtherMod.dll')) -ne 'other mod' -or
+        [IO.File]::ReadAllText((Join-Path $saved[0].FullName 'BepInEx/config/other.cfg')) -ne 'other config' -or
+        [IO.File]::ReadAllText($protected) -ne 'unchanged' -or !(Test-Path -LiteralPath $asm) -or
+        !(Test-Path -LiteralPath (Join-Path $game 'BLUE PRINCE.exe'))) { throw 'Uninstall did not preserve the original data.' }
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -GamePath $game -Uninstall -NonInteractive
+    if ($LASTEXITCODE -ne 0) { throw 'Repeating uninstall failed.' }
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -GamePath $game -NonInteractive
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $expected 'BluePrinceI18n.dll'))) { throw 'Reinstall failed.' }
+    Write-Host 'Uninstall passed: rollback, complete removal, backup, preservation, repeat and reinstall.'
 } finally {
     if ($oldPath) {
         Set-ItemProperty -LiteralPath $reg -Name SteamPath -Value $oldPath.Value
