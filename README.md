@@ -29,7 +29,7 @@ Windows版『Blue Prince』向けの非公式日本語ローカライズMODで�
 ## 本MODには以下が含まれております。
 
 - ゲーム内テキストの日本語データ（英語原文 約15万ワード／日本語訳 約34万字）
-- 部屋々々の間取り図差し替え画像 587枚（向き・状態違いを含む）
+- 500枚を超える部屋々々の間取り図差し替え画像（向き・状態違いを含む）
 
   [![居間・寝室・中庭の間取り図。左が英語版、右が日本語版](assets/floorplans-en-ja.png)](https://raw.githubusercontent.com/ibushimaru/blue-prince-jp-localization/main/assets/floorplans-en-ja.png)
 
