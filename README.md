@@ -37,4 +37,8 @@ Windows版『Blue Prince』向けの非公式日本語ローカライズMODで�
 
   ![冒頭の遺言の場面に表示される字幕「46番目の部屋を見つけること」](assets/intro-subtitles.jpg)
 
+- 謎ときの日本語への**ローカライズ**
+
+  ![『新たな手がかり』日本語版の見開き](assets/a-new-clue.png)
+
 - その他もろもろ
