@@ -76,9 +76,10 @@ ATLAS = re.compile("fonts/baked-release/[0-9a-f]{20}/font(?:\\.tbl|(?:\\.0[1-7])
 TEX = re.compile(r"textures/(?![_.])[^/\\:]+\.png", re.I)
 DRAFT = re.compile(r"(^|[-_. ])(preview|draft|ref|compare|before|after|tmp|backup|test)([-_. ]|$)", re.I)
 IN_GAME_DRAFT_TEXTURES = {"textures/rp-draft.png"}
-REVIEWED_VIDEOS = {
-    "videos/_INTRO.mov", "videos/RECLAMATION.mov", "videos/THE-TRUE-ENDING.mov",
-    *(f"videos/ALZARA {i}.mov" for i in range(1, 7)), "videos/WINDUP.ja.mp4",
+REVIEWED_OVERLAYS = {
+    f"video-overlays/{clip}.dat"
+    for clip in ["_INTRO", "RECLAMATION", "THE-TRUE-ENDING", "WINDUP",
+                 *(f"ALZARA {i}" for i in range(1, 7))]
 }
 
 
@@ -98,10 +99,10 @@ def validate(z, owner_test=False):
     if meta.get("owner_test_only") is not expected_profile:
         raise ValueError("owner-test and public staging payloads are not interchangeable")
     files = meta["sha256"]
-    if not FIXED <= files.keys() or set(z.namelist()) != {"manifest.json", *(BASE + name for name in files)}:
+    if not (FIXED | REVIEWED_OVERLAYS) <= files.keys() or set(z.namelist()) != {"manifest.json", *(BASE + name for name in files)}:
         raise ValueError("missing or unexpected payload file")
     for name, expected in files.items():
-        if name not in FIXED and name not in REVIEWED_VIDEOS and not (
+        if name not in FIXED and name not in REVIEWED_OVERLAYS and not (
                 ATLAS.fullmatch(name) or (TEX.fullmatch(name) and (name in IN_GAME_DRAFT_TEXTURES or not DRAFT.search(name[9:])))):
             raise ValueError(f"development or unexpected file in payload: {name}")
         if not SHA.fullmatch(expected):
@@ -201,7 +202,7 @@ def package(staging, output, vendor, owner_test=False, unity_base_libs=None):
 def self_test(root, vendor):
     staging = root / "test-staging.zip"
     output = root / "test-install.zip"
-    files = {name: b"CI fixture only" for name in FIXED | REVIEWED_VIDEOS | IN_GAME_DRAFT_TEXTURES}
+    files = {name: b"CI fixture only" for name in FIXED | REVIEWED_OVERLAYS | IN_GAME_DRAFT_TEXTURES}
     def fixture(path, data, **extra):
         hashes = {k: hashlib.sha256(v).hexdigest() for k, v in data.items()}
         with zipfile.ZipFile(path, "w") as z:
@@ -218,10 +219,10 @@ def self_test(root, vendor):
         assert set(z.namelist()) == set(public_zip.namelist())
         assert "OWNER-TEST-ONLY.txt" not in z.namelist()
         assert "README.txt" in public_zip.namelist() and "README.md" not in public_zip.namelist()
-        assert {name for name in public_zip.namelist() if name.startswith(BASE + "videos/")} == {
-            BASE + name for name in REVIEWED_VIDEOS
+        assert {name for name in public_zip.namelist() if name.startswith(BASE + "video-overlays/")} == {
+            BASE + name for name in REVIEWED_OVERLAYS
         }
-        for name in REVIEWED_VIDEOS | IN_GAME_DRAFT_TEXTURES:
+        for name in REVIEWED_OVERLAYS | IN_GAME_DRAFT_TEXTURES:
             assert public_zip.read(BASE + name) == files[name]
         assert hashlib.sha256(z.read("vendor/BepInEx.zip")).hexdigest() == VENDOR["BepInEx.zip"][1]
     try:
@@ -237,6 +238,9 @@ def self_test(root, vendor):
         ("source font", files | {"fonts/source.otf": b"OTTO"}, {}),
         ("editing data", files | {"nudge_text.tsv": b"header"}, {}),
         ("draft image", files | {"textures/test-draft.png": b"fixture"}, {}),
+        ("missing overlay", {k:v for k,v in files.items() if k != "video-overlays/_INTRO.dat"}, {}),
+        ("full movie", files | {"videos/_INTRO.mov": b"fixture"}, {}),
+        ("unknown overlay", files | {"video-overlays/test.dat": b"fixture"}, {}),
         ("unapproved video", files | {"videos/preview.mov": b"fixture"}, {}),
         ("escape path", files | {"../escape.png": b"fixture"}, {}),
     ]:
