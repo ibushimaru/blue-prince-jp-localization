@@ -12,7 +12,7 @@ Windows版『Blue Prince』向けの非公式日本語ローカライズMODで�
 2. ゲームを終了し、展開したフォルダの `Install.cmd` をダブルクリックします。Steam版およびXbox アプリ版を自動で探します。
 3. ゲームを起動します。最初は英語で表示されるので、タイトル画面の **QUIT** の下にある **LANGUAGE** を押すと日本語に切り替わります。以降は最後に使った言語で起動します。プレイ中はESC→ゲーム設定→言語切替から切り替えられます。
 
-   ![通常のタイトル画面で、QUIT GAMEの下にあるLANGUAGEを赤枠と矢印で示した画像](assets/title-language.png)
+   [![通常のタイトル画面で、QUIT GAMEの下にあるLANGUAGEを赤枠と矢印で示した画像](assets/title-language.png)](https://raw.githubusercontent.com/ibushimaru/blue-prince-jp-localization/main/assets/title-language.png)
 
 自動で見つからない場合は、Steamの「管理 → ローカルファイルを閲覧」で開くフォルダか、Xbox アプリ版の `Content` フォルダを指定してください。
 
@@ -31,14 +31,14 @@ Windows版『Blue Prince』向けの非公式日本語ローカライズMODで�
 - ゲーム内テキストの日本語データ（英語原文 約15万ワード／日本語訳 約34万字）
 - 各部屋の間取り図の差し替え画像 587枚（向き・状態違いを含む）
 
-  ![居間・寝室・中庭の間取り図。左が英語版、右が日本語版](assets/floorplans-en-ja.jpg)
+  [![居間・寝室・中庭の間取り図。左が英語版、右が日本語版](assets/floorplans-en-ja.png)](https://raw.githubusercontent.com/ibushimaru/blue-prince-jp-localization/main/assets/floorplans-en-ja.png)
 
 - 動画への日本語字幕
 
-  ![冒頭の遺言の場面に表示される字幕「46番目の部屋を見つけること」](assets/intro-subtitles.jpg)
+  [![冒頭の遺言の場面に表示される字幕「46番目の部屋を見つけること」](assets/intro-subtitles.jpg)](https://raw.githubusercontent.com/ibushimaru/blue-prince-jp-localization/main/assets/intro-subtitles.jpg)
 
 - 謎ときの日本語への**ローカライズ**
 
-  ![『新たな手がかり』日本語版の見開き](assets/a-new-clue.png)
+  [![『新たな手がかり』日本語版の見開き](assets/a-new-clue.png)](https://raw.githubusercontent.com/ibushimaru/blue-prince-jp-localization/main/assets/a-new-clue.png)
 
 - その他もろもろ
