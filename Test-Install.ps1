@@ -96,13 +96,42 @@ try {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -NonInteractive
     if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $game 'winhttp.dll')) -or
         !(Test-Path (Join-Path $expected 'BluePrinceI18n.dll'))) { throw 'Fresh install via Steam library detection failed.' }
-    New-Item -ItemType File -Path (Join-Path $expected 'old-lqa-state.txt') | Out-Null
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -GamePath $game
-    if ($LASTEXITCODE -ne 0 -or (Test-Path (Join-Path $expected 'old-lqa-state.txt')) -or
-        !(Get-ChildItem -Path (Join-Path $game 'BluePrinceJP-backups') -Filter 'old-lqa-state.txt' -File -Recurse)) {
-        throw 'Update did not isolate the old version.'
+    $personal = Join-Path $expected 'user-note.txt'
+    $dll = Join-Path $expected 'BluePrinceI18n.dll'
+    $csv = Join-Path $expected 'translations/runtime.csv'
+    $same = Join-Path $expected 'fonts/font_mapping.csv'
+    $missing = Join-Path $expected 'THIRD_PARTY_NOTICES.txt'
+    [IO.File]::WriteAllText($personal, 'keep')
+    [IO.File]::WriteAllText($dll, 'older dll')
+    [IO.File]::WriteAllText($csv, 'older dictionary')
+    [IO.File]::Delete($missing)
+    [IO.File]::SetLastWriteTimeUtc($same, [datetime]'2001-01-01')
+    $stamp = [IO.File]::GetLastWriteTimeUtc($same)
+    # Allow reading the CSV but deny replacement after earlier files changed.
+    $lock = [IO.File]::Open($csv, 'Open', 'Read', 'Read')
+    try {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -GamePath $game -NonInteractive
+        if ($LASTEXITCODE -eq 0) { throw 'Expected the locked update to fail.' }
+    } finally { $lock.Dispose() }
+    if ([IO.File]::ReadAllText($dll) -ne 'older dll' -or [IO.File]::ReadAllText($csv) -ne 'older dictionary' -or
+        (Test-Path -LiteralPath $missing) -or (Get-ChildItem -LiteralPath $game -Force -Filter '.blue-prince-jp-stage-*')) {
+        throw 'Failed update did not roll back cleanly.'
     }
-    Write-Host 'Installer smoke passed: Steam secondary-library detection, rejection of ambiguous/incomplete copies and missing/corrupted loader, offline clean install, and update backup.'
+    foreach ($attempt in 1,2) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ps -GamePath $game -NonInteractive
+        if ($LASTEXITCODE -ne 0 -or [IO.File]::ReadAllText($personal) -ne 'keep' -or
+            [IO.File]::GetLastWriteTimeUtc($same) -ne $stamp -or (Test-Path (Join-Path $game 'BluePrinceJP-backups')) -or
+            (Get-ChildItem -LiteralPath $game -Force -Filter '.blue-prince-jp-stage-*')) {
+            throw 'Unexpected backup, leftover staging directory or change to an unrelated file.'
+        }
+        foreach ($file in @($dll,$csv,$missing)) {
+            $src = Join-Path $package $file.Substring($game.Length + 1)
+            if ((Get-FileHash -LiteralPath $file).Hash -ne (Get-FileHash -LiteralPath $src).Hash) { throw "Mismatch: $file" }
+        }
+    }
+    Write-Host 'Installer smoke passed: fresh install, update, rollback, unchanged files, missing files and repeat update.'
+    # Legacy backups, if present, should still be moved on uninstall.
+    [IO.Directory]::CreateDirectory((Join-Path $game 'BluePrinceJP-backups')) | Out-Null
     # Include a pre-existing plugin, config, the prior install, and unrelated game data.
     $plugin = Join-Path $game 'BepInEx/plugins/OtherMod.dll'
     $config = Join-Path $game 'BepInEx/config/other.cfg'

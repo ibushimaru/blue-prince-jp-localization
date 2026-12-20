@@ -260,6 +260,77 @@ $save
     Write-Host '動作確認後、不要になった退避フォルダは削除できます。'
 }
 
+# Build a complete change list before modifying the installed MOD. Never walk
+# the destination recursively: it may contain user files or directory links.
+function Update-BluePrinceFiles([string]$SourceDir, [string]$DestDir, [string]$Work) {
+    $plan = New-Object 'System.Collections.Generic.List[object]'
+    $dirs = New-Object 'System.Collections.Generic.List[string]'
+    $skip = 0
+    $prefix = (Get-Item -LiteralPath $SourceDir).FullName + '\'
+    $pending = New-Object 'System.Collections.Generic.Stack[string]'
+    $pending.Push($prefix)
+    while ($pending.Count) {
+        $folder = $pending.Pop()
+        foreach ($item in (Get-ChildItem -LiteralPath $folder -Force)) {
+            $rel = $item.FullName.Substring($prefix.Length)
+            $to = Join-Path $DestDir $rel
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "リンクを含むため更新できません: $rel" }
+            if ($item.PSIsContainer) {
+                Assert-PlainFolder $to
+                if (![IO.Directory]::Exists($to)) { $dirs.Add($to) }
+                $pending.Push($item.FullName)
+                continue
+            }
+            $exists = Test-Path -LiteralPath $to
+            if ($exists -and !(Test-RegularFile $to)) { throw "通常のファイルではありません: $to" }
+            $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
+            if ($exists -and (Get-FileHash -LiteralPath $to -Algorithm SHA256).Hash -eq $hash) {
+                $skip++
+                continue
+            }
+            $temp = Join-Path $Work ("new-" + $plan.Count)
+            [IO.File]::Copy($item.FullName, $temp)
+            if ((Get-FileHash -LiteralPath $temp -Algorithm SHA256).Hash -ne $hash) { throw "コピーの確認に失敗しました: $rel" }
+            $plan.Add([PSCustomObject]@{ To=$to; Temp=$temp; Old=(Join-Path $Work ("old-" + $plan.Count)); Exists=$exists })
+        }
+    }
+    $done = 0
+    $made = 0
+    try {
+        foreach ($dir in $dirs) {
+            [IO.Directory]::CreateDirectory($dir) | Out-Null
+            $made++
+        }
+        foreach ($entry in $plan) {
+            if ($entry.Exists) {
+                [IO.File]::Replace($entry.Temp, $entry.To, $entry.Old)
+            } else {
+                [IO.File]::Move($entry.Temp, $entry.To)
+            }
+            $done++
+        }
+    } catch {
+        $errorRecord = $_
+        $failed = @()
+        for ($i = $done - 1; $i -ge 0; $i--) {
+            $entry = $plan[$i]
+            try {
+                if ($entry.Exists) { [IO.File]::Replace($entry.Old, $entry.To, $entry.Temp) }
+                else { [IO.File]::Delete($entry.To) }
+            } catch { $failed += $entry.To }
+        }
+        for ($i = $made - 1; $i -ge 0; $i--) {
+            try { [IO.Directory]::Delete($dirs[$i]) } catch { $failed += $dirs[$i] }
+        }
+        if ($failed.Count) {
+            $script:keepWork = $true
+            throw "更新を元に戻せなかった項目があります。復旧用フォルダ: $Work ($($failed -join ', '))"
+        }
+        throw $errorRecord
+    }
+    Write-Host "更新・追加 $done 件、変更なし $skip 件"
+}
+
 try {
     if ($Uninstall -and $NonInteractive -and !$GamePath) {
         throw '自動処理の場合はゲームフォルダを指定してください。'
@@ -361,7 +432,7 @@ try {
     $scratch = Join-Path ([IO.Path]::GetTempPath()) ('blue-prince-jp-' + [Guid]::NewGuid().ToString('N'))
     $stage = Join-Path $target ('.blue-prince-jp-stage-' + [Guid]::NewGuid().ToString('N'))
     $added = New-Object 'System.Collections.Generic.List[string]'
-    $backup = $null
+    $script:keepWork = $false
     try {
         if (!$existing) {
             $foundLoaderFiles = @($loaderRoots | Where-Object {
@@ -414,27 +485,23 @@ try {
             }
         }
         [IO.Directory]::CreateDirectory($plugins) | Out-Null
-        Write-Host '日本語ローカライズファイルをコピーしています。完了表示が出るまでお待ちください。'
-        Copy-Item -LiteralPath $source -Destination $stage -Recurse
         if (Test-Path -LiteralPath $dest) {
-            $backups = Join-Path $target 'BluePrinceJP-backups'
-            Assert-PlainFolder $backups
-            [IO.Directory]::CreateDirectory($backups) | Out-Null
-            $backup = Join-Path $backups ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
-            [IO.Directory]::Move($dest, $backup)
+            Write-Host '日本語MODのファイルを照合しています…'
+            [IO.Directory]::CreateDirectory($stage) | Out-Null
+            Update-BluePrinceFiles -SourceDir $source -DestDir $dest -Work $stage
+        } else {
+            Write-Host '日本語MODをインストールしています…'
+            Copy-Item -LiteralPath $source -Destination $stage -Recurse
+            [IO.Directory]::Move($stage, $dest)
         }
-        Write-Host '日本語ローカライズファイルの配置を確定しています…'
-        [IO.Directory]::Move($stage, $dest)
     } catch {
-        if ($backup -and (Test-Path -LiteralPath $backup) -and !(Test-Path -LiteralPath $dest)) {
-            [IO.Directory]::Move($backup, $dest)
-        }
         foreach ($path in $added) {
             if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
         }
         throw
     } finally {
         foreach ($path in @($scratch, $stage, $unityCacheStage)) {
+            if ($script:keepWork -and $path -eq $stage) { continue }
             if ($path -and (Test-Path -LiteralPath $path)) { Remove-Item -LiteralPath $path -Recurse -Force }
         }
         if ($createdUnityCache -and (Test-Path -LiteralPath $unityCache) -and
@@ -442,9 +509,8 @@ try {
             Remove-Item -LiteralPath $unityCache -Force
         }
     }
-    if ($backup) { Write-Host "これまでのMODの退避先: $backup" }
     Write-Host "インストールが完了しました。$($launcher)から『Blue Prince』を起動してください。"
-    Write-Host 'タイトル画面のLANGUAGEを押して言語を日本語に切り替えてください。'
+    Write-Host '英語で表示された場合は、タイトル画面のLANGUAGEを押して言語を日本語に切り替えてください。'
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
     exit 1
