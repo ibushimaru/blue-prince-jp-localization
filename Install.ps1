@@ -106,7 +106,7 @@ function Select-BluePrinceGame($Games) {
         $list.Dock = 'Fill'
         $list.HorizontalScrollbar = $true
         foreach ($game in $Games) {
-            $label = if ($game.Edition -eq 'Xbox') { 'Xbox アプリ（PC Game Pass・実機未検証）' } else { 'Steam' }
+            $label = if ($game.Edition -eq 'Xbox') { 'Xbox アプリ（PC Game Passを含む）' } else { 'Steam' }
             [void]$list.Items.Add("$label   $($game.Path)")
         }
         $ok = [Windows.Forms.Button]::new()
@@ -385,12 +385,12 @@ try {
         $launcher = 'Xbox アプリ'
         $LoaderZip = Join-Path $PSScriptRoot 'vendor/BepInEx-Xbox.zip'
         $LoaderHash = 'f4cc496bd098a0df4164b81e3737297707f13a47c2478dba2f60eefab784817a'
-        $warning = 'Xbox アプリ版（PC Game Passを含む）は実機未検証です。'
-        Write-Host $warning
+        $editionInfo = 'PC Game Pass版は、ユーザーの方から動作確認のご報告をいただいています。'
+        Write-Host $editionInfo
         if (!$NonInteractive -and !$Uninstall) {
             Add-Type -AssemblyName System.Windows.Forms
-            $message = @($warning,'このフォルダにインストールしますか？',$target) -join [Environment]::NewLine
-            if ([Windows.Forms.MessageBox]::Show($message,'Blue Prince','YesNo','Warning','Button2') -ne 'Yes') { exit 0 }
+            $message = @($editionInfo,'このフォルダにインストールしますか？',$target) -join [Environment]::NewLine
+            if ([Windows.Forms.MessageBox]::Show($message,'Blue Prince','YesNo','Question','Button2') -ne 'Yes') { exit 0 }
         }
     }
     Write-Host "$launcher  $target"

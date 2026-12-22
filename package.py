@@ -18,6 +18,8 @@ FIXED = {
     "textures/bp-mila-hatches.png", "textures/bp-periodic-hatches.png",
 }
 DOCS = ["README.txt", "Install.cmd", "Uninstall.cmd", "Install.ps1"]
+DECK_DLL = "vendor/SteamDeck/BluePrinceI18n.dll"
+DECK = {DECK_DLL, "SteamDeck.sh", "vendor/steamdeck.py", "vendor/steamdeck-files.json"}
 UNITY_BASE_NAME = "6000.0.58.zip"
 UNITY_BASE_URL = "https://unity.bepinex.dev/libraries/6000.0.58.zip"
 UNITY_BASE_SHA256 = "d981f87af82975a83bc02dd440c976024b39c132ea51a79ad718b18251fecd5d"
@@ -158,7 +160,7 @@ def unpack_vendor(archive, root):
                 f.write(content)
 
 
-def package(staging, output, vendor, owner_test=False, unity_base_libs=None):
+def package(staging, output, vendor, owner_test=False, unity_base_libs=None, *, deck_input):
     if unity_base_libs is not None:
         if not owner_test:
             raise ValueError("offline Unity library bundle is limited to private owner tests until cleared")
@@ -175,12 +177,29 @@ def package(staging, output, vendor, owner_test=False, unity_base_libs=None):
     try:
         with zipfile.ZipFile(staging) as z:
             files = validate(z, owner_test)
+            with zipfile.ZipFile(deck_input) as dz:
+                deck_files = validate(dz, owner_test)
+                dll = "BluePrinceI18n.dll"
+                if deck_files.keys() != files.keys() or any(deck_files[n] != files[n] for n in files if n != dll):
+                    raise ValueError("Windows and Deck data differ outside the platform DLL")
+                deck_bytes = dz.read(BASE + dll)
+                if deck_input != staging and (deck_files[dll] == files[dll] or b"DeckFloorplans" not in deck_bytes or b"DeckFloorplans" in z.read(BASE + dll)):
+                    raise ValueError("Incorrect platform DLLs")
             bundle = {name: checked_vendor(vendor, name) for name in VENDOR}
             with zipfile.ZipFile(out, "x", compresslevel=3, compression=zipfile.ZIP_DEFLATED) as packed:
                 for name in sorted(files):
                     packed.writestr(BASE + name, z.read(BASE + name))
                 for doc in DOCS:
                     packed.write(Path(__file__).parent / doc, doc)
+                # Force LF and Linux executable permissions even for builds on Windows.
+                for source, target, mode in (("SteamDeck.sh", "SteamDeck.sh", 0o755),
+                                             ("steamdeck.py", "vendor/steamdeck.py", 0o644)):
+                    entry = zipfile.ZipInfo(target)
+                    entry.create_system = 3
+                    entry.external_attr = (0o100000 | mode) << 16
+                    packed.writestr(entry, Path(__file__).with_name(source).read_text(encoding="utf8").encode("utf8"))
+                packed.writestr(DECK_DLL, deck_bytes)
+                packed.writestr("vendor/steamdeck-files.json", json.dumps(deck_files, sort_keys=True))
                 for name, path in bundle.items():
                     packed.write(path, "vendor/" + name, compress_type=zipfile.ZIP_STORED)
                 notes = VENDOR_NOTES
@@ -189,7 +208,7 @@ def package(staging, output, vendor, owner_test=False, unity_base_libs=None):
                     notes += f"\nUnity {UNITY_BASE_NAME}: cached BepInEx-hosted base libraries for matching first startup.\nSource: {UNITY_BASE_URL}\n"
                 packed.writestr("vendor/NOTICE.txt", notes)
         with zipfile.ZipFile(out) as z:
-            expected = set(DOCS) | {BASE + name for name in files} | {"vendor/" + name for name in VENDOR} | {"vendor/NOTICE.txt"}
+            expected = set(DOCS) | DECK | {BASE + name for name in files} | {"vendor/" + name for name in VENDOR} | {"vendor/NOTICE.txt"}
             if unity_base_libs is not None:
                 expected.add("vendor/" + UNITY_BASE_NAME)
             if set(z.namelist()) != expected or z.testzip():
@@ -210,14 +229,20 @@ def self_test(root, vendor):
             for k, v in data.items():
                 z.writestr(BASE + k, v)
     fixture(staging, files)
-    package(staging, output, vendor)
+    package(staging, output, vendor, deck_input=staging)
     owner_fixture = root / "owner-staging.zip"
     owner_output = root / "Fixture-Owner-Test-Windows.zip"
     fixture(owner_fixture, files, owner_test_only=True)
-    package(owner_fixture, owner_output, vendor, owner_test=True)
+    package(owner_fixture, owner_output, vendor, owner_test=True, deck_input=owner_fixture)
     with zipfile.ZipFile(output) as public_zip, zipfile.ZipFile(owner_output) as z:
         assert set(z.namelist()) == set(public_zip.namelist())
         assert "OWNER-TEST-ONLY.txt" not in z.namelist()
+        assert DECK <= set(public_zip.namelist())
+        assert public_zip.getinfo("SteamDeck.sh").external_attr >> 16 & 0o111
+        assert b"\r" not in public_zip.read("SteamDeck.sh")
+        assert json.loads(public_zip.read("vendor/steamdeck-files.json")) == {
+            name: hashlib.sha256(data).hexdigest() for name, data in files.items()
+        }
         assert "README.txt" in public_zip.namelist() and "README.md" not in public_zip.namelist()
         assert {name for name in public_zip.namelist() if name.startswith(BASE + "video-overlays/")} == {
             BASE + name for name in REVIEWED_OVERLAYS
@@ -226,7 +251,7 @@ def self_test(root, vendor):
             assert public_zip.read(BASE + name) == files[name]
         assert hashlib.sha256(z.read("vendor/BepInEx.zip")).hexdigest() == VENDOR["BepInEx.zip"][1]
     try:
-        package(staging, root / "Unexpected-Owner-Test-Windows.zip", vendor, owner_test=True)
+        package(staging, root / "Unexpected-Owner-Test-Windows.zip", vendor, owner_test=True, deck_input=staging)
     except ValueError:
         pass
     else:
@@ -246,7 +271,7 @@ def self_test(root, vendor):
     ]:
         fixture(invalid, data, **extra)
         try:
-            package(invalid, root / "unexpected.zip", vendor)
+            package(invalid, root / "unexpected.zip", vendor, deck_input=invalid)
         except ValueError:
             continue
         raise RuntimeError(f"an invalid staging package passed ({suffix})")
@@ -256,6 +281,7 @@ def self_test(root, vendor):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--input", type=Path)
+    p.add_argument("--deck-input", type=Path)
     p.add_argument("--output", type=Path)
     p.add_argument("--self-test", type=Path)
     p.add_argument("--owner-test", action="store_true")
@@ -273,7 +299,7 @@ if __name__ == "__main__":
     elif a.self_test:
         a.self_test.mkdir(parents=True, exist_ok=True)
         self_test(a.self_test, a.vendor)
-    elif a.input and a.output:
-        package(a.input, a.output, a.vendor, a.owner_test, a.unity_base_libs)
+    elif a.input and a.output and a.deck_input and a.input.resolve() != a.deck_input.resolve():
+        package(a.input, a.output, a.vendor, a.owner_test, a.unity_base_libs, deck_input=a.deck_input)
     else:
         p.error("specify input/output or a directory for --self-test")

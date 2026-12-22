@@ -1,4 +1,4 @@
-name: Package Windows distribution
+name: Package Windows and Steam Deck distribution
 on:
   push:
     branches: [main]
@@ -10,6 +10,10 @@ on:
         type: string
       input_sha256:
         description: 'SHA-256 of the payload.staged.zip attached to that draft.'
+        required: false
+        type: string
+      deck_input_sha256:
+        description: 'SHA-256 of the deck.staged.zip attached to that draft.'
         required: false
         type: string
       owner_test:
@@ -59,14 +63,16 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.draft_tag }}
           INPUT_SHA: ${{ inputs.input_sha256 }}
+          DECK_SHA: ${{ inputs.deck_input_sha256 }}
           OWNER_TEST: ${{ inputs.owner_test }}
         run: |
           set -euo pipefail
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]
           [[ "$INPUT_SHA" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$DECK_SHA" =~ ^[0-9a-f]{64}$ ]]
           [[ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" == true ]]
           flags=()
-          suffix=Windows
+          suffix=Windows-SteamDeck
           if [[ "$OWNER_TEST" == "true" ]]; then
             [[ "$RELEASE_TAG" =~ -rc\.[0-9]+$ ]]
             [[ "$(gh api "repos/$GH_REPO" --jq .visibility)" == private ]]
@@ -75,13 +81,16 @@ jobs:
           fi
           gh release download "$RELEASE_TAG" --pattern payload.staged.zip
           echo "$INPUT_SHA  payload.staged.zip" | sha256sum --check --strict
+          gh release download "$RELEASE_TAG" --pattern deck.staged.zip
+          echo "$DECK_SHA  deck.staged.zip" | sha256sum --check --strict
           out="BluePrince-JP-${RELEASE_TAG}-${suffix}.zip"
           gh release download "$RELEASE_TAG" --pattern vendor.staged.zip
           python3 package.py --unpack-vendor vendor.staged.zip --vendor vendor-source
-          python3 package.py --vendor vendor-source --input payload.staged.zip --output "$out" "${flags[@]}"
+          python3 package.py --vendor vendor-source --input payload.staged.zip --deck-input deck.staged.zip --output "$out" "${flags[@]}"
+          python3 -B test_steamdeck.py "$out"
           sha256sum "$out" > "$out.sha256"
           [[ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" == true ]]
           if [[ "$OWNER_TEST" == "true" ]]; then
             [[ "$(gh api "repos/$GH_REPO" --jq .visibility)" == private ]]
           fi
-          gh release upload "$RELEASE_TAG" "$out" "$out.sha256"
+          gh release upload "$RELEASE_TAG" "$out"

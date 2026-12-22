@@ -6,9 +6,11 @@ Windows版『Blue Prince』向けの非公式日本語ローカライズMODで�
 2026年12月18日現在において、開発会社であるDogubombおよびパブリッシャーであるRaw Furyとは一切関係のないMODとなります。
 
 
-## インストール
+WindowsとSteam Deckは共通のZIPです。PC Game Pass版は、ユーザーの方から動作確認のご報告をいただいています。
 
-1. [Releases](https://github.com/ibushimaru/blue-prince-jp-localization/releases) の **BluePrince-JP-`バージョン`-Windows.zip** をダウンロードして展開をおこなってください。
+## インストール（Windows）
+
+1. [Releases](https://github.com/ibushimaru/blue-prince-jp-localization/releases) の **BluePrince-JP-`バージョン`-Windows-SteamDeck.zip** をダウンロードして展開をおこなってください。
 2. ゲームを終了し、展開したフォルダの `Install.cmd` をダブルクリックします。Steam版およびXbox アプリ版を自動で探します。
 3. ゲームを起動します。最初は英語で表示されるので、タイトル画面の **QUIT** の下にある **LANGUAGE** を押すと日本語に切り替わります。以降は最後に使った言語で起動します。プレイ中はESC→ゲーム設定→言語切替から切り替えられます。
 
@@ -18,7 +20,24 @@ Windows版『Blue Prince』向けの非公式日本語ローカライズMODで�
 
 初回起動時はBepInExの準備に時間がかかることがあります。
 
-## アンインストール
+## Steam Deck での導入・更新（SteamOS ＋ Proton）
+
+Steam Deckでは、デスクトップモードで下記の手順を実行してください。Windows用の Install.cmd は使いません。
+
+1. デスクトップモードでゲームを終了し、Windowsと共通のZIPをゲームの外にすべて展開します。
+2. `SteamDeck.sh` のプロパティで実行を許可して起動し、「インストール・更新」を選択します。開けないときは展開先でターミナルを開き、`sh ./SteamDeck.sh --terminal` を実行してください。Python 3を使用します。
+3. 内蔵ストレージやmicroSDの導入先を確認します。見つからない場合はSteamの「管理 → ローカルファイルを閲覧」で開くフォルダを指定します。
+4. 完了後に表示される次の1行をコピーし、Steamの「Blue Prince → プロパティ → 一般 → 起動オプション」に貼り付けます。既存の指定は消さず、`%command%` は一つだけにしてください。設定済みなら再入力は不要です。
+
+   ```text
+   WINEDLLOVERRIDES="winhttp.dll=n,b" %command%
+   ```
+
+5. Steamから起動し、タイトル画面の **LANGUAGE** で日本語を選びます。
+
+`SteamDeck.sh` の「ログの場所を確認」で `BepInEx/LogOutput.log` を探せます。取り外すにはゲームを終了して「BepInEx・全MODを取り外す」を選び、追加した起動オプションを元に戻します。他のMODと設定も退避先に移ります。
+
+## アンインストール（Windows）
 
 ゲームを終了し、展開したフォルダの `Uninstall.cmd` をダブルクリックします。ゲームフォルダと退避先を確認して「はい」を押してください。
 
